@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { LoggerModule } from 'nestjs-pino';
+import { DatabaseModule } from './database/database.module';
+import { DocumentsModule } from './documents/documents.module';
 import { HealthModule } from './health/health.module';
 
 @Module({
@@ -17,6 +19,8 @@ import { HealthModule } from './health/health.module';
         redact: ['req.headers.authorization', 'req.headers["x-admin-token"]'],
       },
     }),
+    DatabaseModule,
+    DocumentsModule,
     HealthModule,
   ],
 })

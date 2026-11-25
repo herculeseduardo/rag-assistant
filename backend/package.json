@@ -17,7 +17,9 @@
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
-    "test:e2e": "jest --config ./test/jest-e2e.json"
+    "test:e2e": "jest --config ./test/jest-e2e.json",
+    "ingest": "ts-node -P tsconfig.json scripts/ingest.ts",
+    "search": "ts-node -P tsconfig.json scripts/search.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",
@@ -35,7 +37,6 @@
     "helmet": "^8.3.0",
     "nestjs-pino": "^4.6.1",
     "pg": "^8.23.1",
-    "pgvector": "^0.3.1",
     "pino": "^10.4.0",
     "pino-http": "^11.0.0",
     "pino-pretty": "^13.2.0",
