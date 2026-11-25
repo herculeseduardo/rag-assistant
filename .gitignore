@@ -1,0 +1,31 @@
+# Dependências
+node_modules/
+
+# Build
+dist/
+build/
+*.tsbuildinfo
+
+# Logs
+logs/
+*.log
+
+# Ambiente
+.env
+.env.*
+!.env.example
+
+# Testes
+coverage/
+
+# Cache de modelos de embedding baixados (@huggingface/transformers)
+.cache/
+models-cache/
+
+# Editor / SO
+.idea/
+.vscode/*
+.DS_Store
+
+# Resultados locais da avaliação
+backend/eval/results/

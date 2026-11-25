@@ -1,0 +1,22 @@
+# Apenas para desenvolvimento local: PostgreSQL 16 com a extensão pgvector.
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: rag_assistant_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: rag
+      POSTGRES_PASSWORD: rag
+      POSTGRES_DB: rag_assistant
+    ports:
+      - "5438:5432"
+    volumes:
+      - rag_assistant_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rag -d rag_assistant"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  rag_assistant_pgdata:
