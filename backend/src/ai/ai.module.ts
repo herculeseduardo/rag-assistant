@@ -18,6 +18,7 @@ import { FakeLlmProvider } from './providers/fake.provider';
           return new FakeLlmProvider(() =>
             JSON.stringify({
               answered: false,
+              out_of_scope: false,
               answer: 'Modo de demonstração: LLM desativado.',
               citations: [],
             }),
