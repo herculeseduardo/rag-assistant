@@ -1,8 +1,10 @@
 import { Module } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { APP_GUARD } from '@nestjs/core';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { LoggerModule } from 'nestjs-pino';
-import { DatabaseModule } from './database/database.module';
 import { ChatModule } from './chat/chat.module';
+import { DatabaseModule } from './database/database.module';
 import { DocumentsModule } from './documents/documents.module';
 import { HealthModule } from './health/health.module';
 
@@ -20,10 +22,22 @@ import { HealthModule } from './health/health.module';
         redact: ['req.headers.authorization', 'req.headers["x-admin-token"]'],
       },
     }),
+    // Rate limit global por IP; rotas sensíveis definem limites próprios.
+    ThrottlerModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => [
+        {
+          name: 'default',
+          ttl: Number(config.get('THROTTLE_TTL_MS', 60_000)),
+          limit: Number(config.get('THROTTLE_LIMIT', 60)),
+        },
+      ],
+    }),
     DatabaseModule,
     DocumentsModule,
     ChatModule,
     HealthModule,
   ],
+  providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
 export class AppModule {}
