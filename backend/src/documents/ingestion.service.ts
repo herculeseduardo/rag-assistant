@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { EMBEDDING_PROVIDER } from '../embeddings/embedding-provider.interface';
 import type { EmbeddingProvider } from '../embeddings/embedding-provider.interface';
+import { PromptInjectionDetector } from '../guardrails/prompt-injection-detector';
 import { VectorStoreService } from '../retrieval/vector-store.service';
 import { chunkDocument, chunkTextForEmbedding } from './ingestion/chunker';
 import { SourceDocument } from './ingestion/document.types';
@@ -21,6 +22,7 @@ export interface IngestionReport {
 @Injectable()
 export class IngestionService {
   private readonly logger = new Logger(IngestionService.name);
+  private readonly injectionDetector = new PromptInjectionDetector();
 
   constructor(
     @Inject(EMBEDDING_PROVIDER) private readonly embeddings: EmbeddingProvider,
@@ -57,11 +59,22 @@ export class IngestionService {
       const vectors = await this.embeddings.embedDocuments(
         chunks.map(chunkTextForEmbedding),
       );
-      const stored = chunks.map((chunk, i) => ({
-        ...chunk,
-        embedding: vectors[i],
-        flaggedInjection: false,
-      }));
+      // Prompt injection indireta: instruções escondidas num documento
+      // chegariam ao LLM como "contexto". Trechos suspeitos são guardados
+      // (para auditoria) mas nunca recuperados pela busca.
+      const stored = chunks.map((chunk, i) => {
+        const analysis = this.injectionDetector.analyze(chunk.content);
+        if (analysis.isInjection) {
+          this.logger.warn(
+            `${chunk.id} marcado como suspeito: ${analysis.matchedRules.join(', ')}`,
+          );
+        }
+        return {
+          ...chunk,
+          embedding: vectors[i],
+          flaggedInjection: analysis.isInjection,
+        };
+      });
 
       await this.store.replaceDocument(
         doc.source,

@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { LLM_PROVIDER } from '../ai/llm-provider.interface';
 import type { LlmProvider } from '../ai/llm-provider.interface';
+import { InputGuardService } from '../guardrails/input-guard.service';
 import { RetrieverService } from '../retrieval/retriever.service';
 import { SearchResult } from '../retrieval/vector-store.service';
 import { ChatResult, Citation, GuardrailEvent } from './chat.types';
@@ -15,8 +16,9 @@ interface ModelAnswer {
 }
 
 /**
- * Orquestra o fluxo de RAG:
- * pergunta → busca vetorial → prompt → LLM → resposta com citações.
+ * Orquestra o fluxo de RAG com guardrails:
+ * pergunta → [PII, injeção] → busca vetorial → [limiar de escopo] → prompt
+ * → LLM → [recusa, escopo] → resposta com citações.
  */
 @Injectable()
 export class ChatService {
@@ -25,17 +27,13 @@ export class ChatService {
   constructor(
     private readonly retriever: RetrieverService,
     @Inject(LLM_PROVIDER) private readonly llm: LlmProvider,
+    private readonly inputGuard: InputGuardService,
   ) {}
 
-  async ask(question: string): Promise<ChatResult> {
+  async ask(rawQuestion: string): Promise<ChatResult> {
     const started = Date.now();
     const guardrails: GuardrailEvent[] = [];
-
-    const retrieval = await this.retriever.retrieve(question);
-    const retrieved = retrieval.candidates.map((c) => ({
-      id: c.chunk.id,
-      similarity: round(c.similarity),
-    }));
+    let retrieved: ChatResult['meta']['retrieved'] = [];
     const finish = (
       partial: Omit<ChatResult, 'guardrails' | 'meta'>,
       meta: Partial<ChatResult['meta']> = {},
@@ -44,6 +42,24 @@ export class ChatService {
       guardrails,
       meta: { latencyMs: Date.now() - started, retrieved, ...meta },
     });
+
+    // Guardrails de entrada
+    const input = this.inputGuard.check(rawQuestion);
+    guardrails.push(...input.events);
+    if (input.blocked) {
+      return finish({
+        status: 'blocked',
+        answer: MESSAGES.blockedInjection,
+        citations: [],
+      });
+    }
+    const question = input.sanitized;
+
+    const retrieval = await this.retriever.retrieve(question);
+    retrieved = retrieval.candidates.map((c) => ({
+      id: c.chunk.id,
+      similarity: round(c.similarity),
+    }));
 
     // Nada parecido com a pergunta na base: não vale chamar o LLM. Economiza
     // custo e elimina a chance de ele "completar" com conhecimento próprio.
@@ -77,6 +93,21 @@ export class ChatService {
     });
     const meta = { model: response.model, usage: response.usage };
 
+    // O classificador de segurança do próprio modelo recusou (mesmo após o
+    // fallback): não repassamos texto parcial.
+    if (response.stopReason === 'refusal') {
+      guardrails.push({
+        guardrail: 'output_validation',
+        stage: 'output',
+        action: 'refused',
+        detail: 'recusa do modelo (stop_reason=refusal)',
+      });
+      return finish(
+        { status: 'blocked', answer: MESSAGES.refused, citations: [] },
+        meta,
+      );
+    }
+
     const parsed = this.parse(response.text);
     if (!parsed) {
       this.logger.warn(`Resposta fora do formato: ${response.stopReason}`);
@@ -87,8 +118,14 @@ export class ChatService {
     }
 
     if (parsed.out_of_scope) {
+      guardrails.push({
+        guardrail: 'scope',
+        stage: 'output',
+        action: 'refused',
+        detail: 'modelo classificou a pergunta como fora do escopo',
+      });
       return finish(
-        { status: 'out_of_scope', answer: parsed.answer, citations: [] },
+        { status: 'out_of_scope', answer: MESSAGES.outOfScope, citations: [] },
         meta,
       );
     }
