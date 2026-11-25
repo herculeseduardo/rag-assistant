@@ -7,7 +7,8 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
     port: 5173,
+    strictPort: true,
     // Em desenvolvimento, /api vai para o backend Nest (evita CORS)
-    proxy: { '/api': 'http://localhost:3100' },
+    proxy: { '/api': 'http://localhost:3000' },
   },
 })

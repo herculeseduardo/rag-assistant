@@ -29,7 +29,7 @@ async function bootstrap() {
     );
   }
 
-  const port = Number(process.env.PORT ?? 3100);
+  const port = Number(process.env.PORT ?? 3000);
   await app.listen(port);
   startLogger.log(`Server running on http://localhost:${port}`);
 }

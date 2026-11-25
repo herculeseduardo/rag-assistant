@@ -20,7 +20,8 @@
     "test:e2e": "jest --config ./test/jest-e2e.json",
     "ingest": "ts-node -P tsconfig.json scripts/ingest.ts",
     "search": "ts-node -P tsconfig.json scripts/search.ts",
-    "ask": "ts-node -P tsconfig.json scripts/ask.ts"
+    "ask": "ts-node -P tsconfig.json scripts/ask.ts",
+    "eval": "ts-node -P tsconfig.json eval/run-eval.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",

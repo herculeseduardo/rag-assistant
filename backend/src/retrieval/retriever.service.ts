@@ -23,7 +23,7 @@ export class RetrieverService {
     config: ConfigService,
   ) {
     this.topK = Number(config.get('RAG_TOP_K', 4));
-    this.minSimilarity = Number(config.get('RAG_MIN_SIMILARITY', 0.84));
+    this.minSimilarity = Number(config.get('RAG_MIN_SIMILARITY', 0.85));
   }
 
   async retrieve(
