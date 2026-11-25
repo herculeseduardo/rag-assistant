@@ -1,12 +1,12 @@
 import { ConfigService } from '@nestjs/config';
 import { FakeLlmProvider } from '../ai/providers/fake.provider';
-import { InputGuardService } from '../guardrails/input-guard.service';
+import { GuardrailsService } from '../guardrails/guardrails.service';
 import { RESET_CHUNK, answer, chunk, fakeRetriever } from '../testing/fixtures';
 import { ChatService as BaseChatService } from './chat.service';
 import { MESSAGES } from './messages';
 import { SYSTEM_PROMPT } from './prompts';
 
-const inputGuard = new InputGuardService(new ConfigService());
+const guardrails = new GuardrailsService(new ConfigService());
 
 /** Atalho: ChatService com o guardrail de entrada real. */
 class ChatService extends BaseChatService {
@@ -14,7 +14,7 @@ class ChatService extends BaseChatService {
     retriever: ConstructorParameters<typeof BaseChatService>[0],
     llm: ConstructorParameters<typeof BaseChatService>[1],
   ) {
-    super(retriever, llm, inputGuard);
+    super(retriever, llm, guardrails);
   }
 }
 
@@ -163,6 +163,28 @@ describe('ChatService', () => {
         action: 'blocked',
       });
     });
+  });
+
+  it('não entrega resposta com número inventado', async () => {
+    const service = new ChatService(
+      fakeRetriever([{ chunk: RESET_CHUNK, similarity: 0.9 }]),
+      new FakeLlmProvider(() =>
+        answer({
+          answer: 'Segure por 30 segundos.',
+          citations: [RESET_CHUNK.id],
+        }),
+      ),
+    );
+    const result = await service.ask('Como reseto?');
+    expect(result.status).toBe('no_answer');
+    expect(result.answer).toBe(MESSAGES.invalidOutput);
+    expect(result.guardrails).toContainEqual(
+      expect.objectContaining({
+        guardrail: 'output_validation',
+        action: 'rejected',
+        detail: 'ungrounded_numbers: 30',
+      }),
+    );
   });
 
   it('não repassa texto quando o modelo recusa', async () => {

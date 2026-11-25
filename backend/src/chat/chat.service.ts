@@ -1,24 +1,24 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { LLM_PROVIDER } from '../ai/llm-provider.interface';
 import type { LlmProvider } from '../ai/llm-provider.interface';
-import { InputGuardService } from '../guardrails/input-guard.service';
+import { GuardrailsService } from '../guardrails/guardrails.service';
 import { RetrieverService } from '../retrieval/retriever.service';
 import { SearchResult } from '../retrieval/vector-store.service';
 import { ChatResult, Citation, GuardrailEvent } from './chat.types';
 import { MESSAGES } from './messages';
 import { ANSWER_JSON_SCHEMA, SYSTEM_PROMPT, buildUserMessage } from './prompts';
 
-interface ModelAnswer {
-  answered: boolean;
-  out_of_scope: boolean;
-  answer: string;
-  citations: string[];
-}
-
 /**
  * Orquestra o fluxo de RAG com guardrails:
- * pergunta → [PII, injeção] → busca vetorial → [limiar de escopo] → prompt
- * → LLM → [recusa, escopo] → resposta com citações.
+ *
+ *  pergunta
+ *   → [entrada] mascara PII, bloqueia prompt injection
+ *   → busca vetorial top-k
+ *   → [escopo] nada acima do limiar? responde "não sei" sem chamar o LLM
+ *   → prompt (system + trechos delimitados + pergunta)
+ *   → LLM com saída estruturada
+ *   → [saída] recusa, schema, vazamento, citações, números, PII
+ *   → resposta com citações
  */
 @Injectable()
 export class ChatService {
@@ -27,25 +27,25 @@ export class ChatService {
   constructor(
     private readonly retriever: RetrieverService,
     @Inject(LLM_PROVIDER) private readonly llm: LlmProvider,
-    private readonly inputGuard: InputGuardService,
+    private readonly guardrails: GuardrailsService,
   ) {}
 
   async ask(rawQuestion: string): Promise<ChatResult> {
     const started = Date.now();
-    const guardrails: GuardrailEvent[] = [];
+    const events: GuardrailEvent[] = [];
     let retrieved: ChatResult['meta']['retrieved'] = [];
     const finish = (
       partial: Omit<ChatResult, 'guardrails' | 'meta'>,
       meta: Partial<ChatResult['meta']> = {},
     ): ChatResult => ({
       ...partial,
-      guardrails,
+      guardrails: events,
       meta: { latencyMs: Date.now() - started, retrieved, ...meta },
     });
 
-    // Guardrails de entrada
-    const input = this.inputGuard.check(rawQuestion);
-    guardrails.push(...input.events);
+    // 1. Guardrails de entrada
+    const input = this.guardrails.checkInput(rawQuestion);
+    events.push(...input.events);
     if (input.blocked) {
       return finish({
         status: 'blocked',
@@ -55,16 +55,17 @@ export class ChatService {
     }
     const question = input.sanitized;
 
+    // 2. Busca vetorial
     const retrieval = await this.retriever.retrieve(question);
     retrieved = retrieval.candidates.map((c) => ({
       id: c.chunk.id,
       similarity: round(c.similarity),
     }));
 
-    // Nada parecido com a pergunta na base: não vale chamar o LLM. Economiza
-    // custo e elimina a chance de ele "completar" com conhecimento próprio.
+    // 3. Limiar de similaridade: nada parecido na base, não vale chamar o
+    // LLM. Economiza custo e elimina a chance de ele responder de memória.
     if (retrieval.relevant.length === 0) {
-      guardrails.push({
+      events.push({
         guardrail: 'scope',
         stage: 'retrieval',
         action: 'refused',
@@ -77,26 +78,23 @@ export class ChatService {
       });
     }
 
+    // 4. Geração
+    const context = retrieval.relevant.map((r) => r.chunk);
     const response = await this.llm.generate({
       system: SYSTEM_PROMPT,
       messages: [
-        {
-          role: 'user',
-          content: buildUserMessage(
-            question,
-            retrieval.relevant.map((r) => r.chunk),
-          ),
-        },
+        { role: 'user', content: buildUserMessage(question, context) },
       ],
       jsonSchema: ANSWER_JSON_SCHEMA,
       maxTokens: 2048,
     });
     const meta = { model: response.model, usage: response.usage };
 
-    // O classificador de segurança do próprio modelo recusou (mesmo após o
-    // fallback): não repassamos texto parcial.
+    // 5. Guardrails de saída
     if (response.stopReason === 'refusal') {
-      guardrails.push({
+      // O classificador de segurança do modelo recusou (mesmo após o
+      // fallback): não repassamos texto parcial.
+      events.push({
         guardrail: 'output_validation',
         stage: 'output',
         action: 'refused',
@@ -108,17 +106,21 @@ export class ChatService {
       );
     }
 
-    const parsed = this.parse(response.text);
-    if (!parsed) {
-      this.logger.warn(`Resposta fora do formato: ${response.stopReason}`);
+    const validation = this.guardrails.output.validate(response.text, context);
+    events.push(...validation.events);
+    if (!validation.ok) {
+      this.logger.warn(
+        `Resposta rejeitada (${validation.reason}, stop=${response.stopReason})`,
+      );
       return finish(
         { status: 'no_answer', answer: MESSAGES.invalidOutput, citations: [] },
         meta,
       );
     }
+    const answer = validation.answer;
 
-    if (parsed.out_of_scope) {
-      guardrails.push({
+    if (answer.out_of_scope) {
+      events.push({
         guardrail: 'scope',
         stage: 'output',
         action: 'refused',
@@ -132,28 +134,18 @@ export class ChatService {
 
     return finish(
       {
-        status: parsed.answered ? 'answered' : 'no_answer',
-        answer: parsed.answer,
-        citations: parsed.answered
-          ? toCitations(parsed.citations, retrieval.relevant)
-          : [],
+        status: answer.answered ? 'answered' : 'no_answer',
+        answer: answer.answer,
+        citations: toCitations(answer.citations, retrieval.relevant),
       },
       meta,
     );
-  }
-
-  private parse(text: string): ModelAnswer | null {
-    try {
-      return JSON.parse(text) as ModelAnswer;
-    } catch {
-      return null;
-    }
   }
 }
 
 function toCitations(ids: string[], results: SearchResult[]): Citation[] {
   const byId = new Map(results.map((r) => [r.chunk.id, r.chunk]));
-  return [...new Set(ids)].flatMap((id) => {
+  return ids.flatMap((id) => {
     const chunk = byId.get(id);
     if (!chunk) return [];
     return [

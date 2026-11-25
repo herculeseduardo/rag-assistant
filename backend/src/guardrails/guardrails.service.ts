@@ -1,10 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { GuardrailEvent } from '../chat/chat.types';
+import { OutputValidator } from './output-validator';
 import { PiiMasker } from './pii-masker';
 import { PromptInjectionDetector } from './prompt-injection-detector';
 
-export interface InputGuardResult {
+export interface InputCheckResult {
   /** Pergunta com dados pessoais mascarados: é isso que segue no fluxo. */
   sanitized: string;
   blocked: boolean;
@@ -12,9 +13,10 @@ export interface InputGuardResult {
 }
 
 @Injectable()
-export class InputGuardService {
+export class GuardrailsService {
   readonly pii: PiiMasker;
   readonly injection = new PromptInjectionDetector();
+  readonly output: OutputValidator;
 
   constructor(config: ConfigService) {
     this.pii = new PiiMasker({
@@ -24,6 +26,7 @@ export class InputGuardService {
         .map((d) => d.trim().toLowerCase())
         .filter(Boolean),
     });
+    this.output = new OutputValidator(this.pii);
   }
 
   /**
@@ -31,7 +34,7 @@ export class InputGuardService {
    *    ao modelo de embedding, ao LLM, nem aos logs.
    * 2. Procura prompt injection no texto já mascarado.
    */
-  check(question: string): InputGuardResult {
+  checkInput(question: string): InputCheckResult {
     const events: GuardrailEvent[] = [];
 
     const masked = this.pii.mask(question);

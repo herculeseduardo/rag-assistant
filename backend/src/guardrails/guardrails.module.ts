@@ -1,8 +1,8 @@
 import { Module } from '@nestjs/common';
-import { InputGuardService } from './input-guard.service';
+import { GuardrailsService } from './guardrails.service';
 
 @Module({
-  providers: [InputGuardService],
-  exports: [InputGuardService],
+  providers: [GuardrailsService],
+  exports: [GuardrailsService],
 })
 export class GuardrailsModule {}
