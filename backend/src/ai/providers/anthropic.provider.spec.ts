@@ -91,4 +91,13 @@ describe('AnthropicProvider', () => {
       provider.generate({ system: 's', messages: [] }),
     ).rejects.toBeInstanceOf(LlmUnavailableError);
   });
+
+  it('converte falta de credencial em LlmUnavailableError', async () => {
+    const { provider } = setup(
+      new Error('Could not resolve authentication method.'),
+    );
+    await expect(
+      provider.generate({ system: 's', messages: [] }),
+    ).rejects.toBeInstanceOf(LlmUnavailableError);
+  });
 });

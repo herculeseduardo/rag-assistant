@@ -70,7 +70,13 @@ export class AnthropicProvider implements LlmProvider {
           cause: error,
         });
       }
-      throw error;
+      // Ex.: nenhuma credencial configurada, falha de rede após os retries.
+      this.logger.error(
+        `Falha ao chamar a Anthropic: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      throw new LlmUnavailableError('Falha ao consultar o modelo', {
+        cause: error,
+      });
     }
 
     const text = response.content
