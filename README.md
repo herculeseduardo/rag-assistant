@@ -32,11 +32,11 @@ flowchart TD
     V --> PII[Mascara PII<br/>CPF, e-mail, telefone, cartão]
     PII --> INJ{Prompt injection?}
     INJ -- sim --> BLK([Resposta fixa: bloqueado])
-    INJ -- não --> HELP{Cumprimento ou<br/>"o que você faz?"}
+    INJ -- não --> HELP{"Cumprimento ou<br/>'o que você faz?'"}
     HELP -- sim --> WEL([Apresentação fixa])
     HELP -- não --> EMB[Embedding da pergunta<br/>multilingual-e5-small]
-    EMB --> VS[(pgvector: top-k por cosseno<br/>+ palavra-chave em título/seção)]
-    VS --> TH{Similaridade ≥ 0,85<br/>ou palavra-chave e ≥ 0,80?}
+    EMB --> VS[("pgvector: top-k por cosseno<br/>+ palavra-chave em título/seção")]
+    VS --> TH{"Similaridade ≥ 0,85<br/>ou palavra-chave e ≥ 0,80?"}
     TH -- não --> NS([Resposta fixa: não encontrei<br/>sem chamar o LLM])
     TH -- sim --> P[Prompt: system + trechos<br/>delimitados + pergunta]
     P --> LLM[Claude<br/>saída estruturada JSON]
