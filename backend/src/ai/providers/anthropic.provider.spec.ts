@@ -2,9 +2,12 @@ import Anthropic from '@anthropic-ai/sdk';
 import { LlmUnavailableError } from '../llm-provider.interface';
 import { AnthropicProvider } from './anthropic.provider';
 
-function setup(result: Partial<Anthropic.Beta.BetaMessage> | Error) {
+function setup(
+  result: Partial<Anthropic.Beta.BetaMessage> | Error,
+  model = 'claude-opus-5-5',
+) {
   const provider = new AnthropicProvider({
-    model: 'claude-opus-5-5',
+    model,
     effort: 'low',
     apiKey: 'test-key',
   });
@@ -32,6 +35,21 @@ const okMessage = {
 } as unknown as Anthropic.Beta.BetaMessage;
 
 describe('AnthropicProvider', () => {
+  it('não envia fallback para o Haiku, que não tem fallback no servidor', async () => {
+    const { provider, create } = setup(okMessage, 'claude-haiku-5-5');
+    await provider.generate({
+      system: 'sys',
+      messages: [{ role: 'user', content: 'oi' }],
+    });
+    const params = (create.mock.calls[0] as unknown[])[0] as Record<
+      string,
+      unknown
+    >;
+    expect(params.model).toBe('claude-haiku-5-5');
+    expect(params).not.toHaveProperty('fallbacks');
+    expect(params).not.toHaveProperty('betas');
+  });
+
   it('envia effort, schema e fallback, e nunca temperature', async () => {
     const { provider, create } = setup(okMessage);
     const schema = { type: 'object' };

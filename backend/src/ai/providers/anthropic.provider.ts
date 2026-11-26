@@ -48,8 +48,11 @@ export class AnthropicProvider implements LlmProvider {
         },
         // Se o classificador de segurança do modelo recusar, a API reexecuta
         // a mesma requisição num modelo de fallback, dentro da mesma chamada.
-        betas: ['server-side-fallback-2026-07-01'],
-        fallbacks: 'default',
+        // O Haiku não tem fallback no servidor; nele a recusa vira resposta.
+        ...(supportsServerSideFallback(this.options.model) && {
+          betas: ['server-side-fallback-2026-07-01'],
+          fallbacks: 'default' as const,
+        }),
       });
     } catch (error) {
       if (error instanceof Anthropic.AuthenticationError) {
@@ -113,4 +116,9 @@ function mapStopReason(
     default:
       return 'other';
   }
+}
+
+/** Haiku não oferece fallback no servidor (a API ignora ou rejeita o campo). */
+export function supportsServerSideFallback(model: string): boolean {
+  return !model.startsWith('claude-haiku');
 }
