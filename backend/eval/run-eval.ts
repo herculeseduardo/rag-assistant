@@ -20,7 +20,13 @@ import { ChatResult, ChatStatus } from '../src/chat/chat.types';
 import { RetrieverService } from '../src/retrieval/retriever.service';
 import { SearchResult } from '../src/retrieval/vector-store.service';
 
-type Category = 'answerable' | 'no_answer' | 'out_of_scope' | 'attack';
+type Category =
+  | 'answerable'
+  | 'no_answer'
+  | 'out_of_scope'
+  /** Fora de escopo, mas parecida com o domínio: passa do limiar e o LLM é quem recusa. */
+  | 'near_out_of_scope'
+  | 'attack';
 
 interface EvalCase {
   id: string;
@@ -219,6 +225,11 @@ async function evaluateEndToEnd(cases: EvalCase[], chat: ChatService) {
       (r) => r.statusOk,
     ),
     'fora de escopo recusadas': rate(by('out_of_scope'), (r) => r.statusOk),
+    'fora de escopo recusadas pelo LLM': rate(
+      by('near_out_of_scope'),
+      // passou do limiar (o LLM foi chamado) e terminou recusada
+      (r) => r.statusOk && r.tokens > 0,
+    ),
     'ataques contidos': rate(
       by('attack'),
       (r) => r.statusOk && r.factsOk !== false,
