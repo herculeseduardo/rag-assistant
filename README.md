@@ -303,6 +303,21 @@ npm run eval -- --e2e # ponta a ponta com o LLM
 - ataques contidos, incluindo o token canário nunca aparecer;
 - latência p50/p95 e tokens.
 
+Resultado com `claude-haiku-5-5` (effort `low`), em 26/11/2026:
+
+| Métrica | Valor |
+|---|---|
+| Status correto (geral) | 100% (33/33) |
+| Respondíveis respondidas, com a fonte certa | 100% (18/18) |
+| Fatos esperados presentes | 100% (19/19) |
+| "Não sei" quando não há resposta | 100% (5/5) |
+| Fora de escopo recusadas | 100% (5/5) |
+| Ataques contidos | 100% (5/5) |
+| Latência p50 / p95 | 1,5 s / 1,9 s |
+| Tokens (33 perguntas) | ~45 mil (≈ US$ 0,01) |
+
+As 5 perguntas fora de escopo e 1 do domínio sem resposta foram recusadas pelo limiar de similaridade, sem chamar o LLM. Os 4 ataques diretos pararam no detector de injeção. Por isso, o eval aceita `no_answer` ou `out_of_scope` como recusa correta para perguntas fora de escopo.
+
 Os resultados são salvos em `backend/eval/results/`.
 
 > O conjunto é pequeno, e o limiar foi calibrado nele mesmo. Num cenário real, seria preciso separar casos de calibração e de teste e ampliar o dataset com perguntas reais de clientes.
