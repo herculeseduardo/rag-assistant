@@ -53,6 +53,19 @@ describe('ChatService', () => {
     );
   });
 
+  it('responde cumprimento com a apresentação fixa, sem buscar nem chamar o LLM', async () => {
+    const llm = new FakeLlmProvider();
+    const retriever = fakeRetriever([]);
+    const service = new ChatService(retriever, llm);
+
+    const result = await service.ask('O que você pode me apresentar?');
+
+    expect(result.status).toBe('help');
+    expect(result.answer).toBe(MESSAGES.welcome);
+    expect(retriever.questions).toHaveLength(0);
+    expect(llm.requests).toHaveLength(0);
+  });
+
   it('não chama o LLM quando nenhum trecho passa do limiar de similaridade', async () => {
     const llm = new FakeLlmProvider();
     const service = new ChatService(

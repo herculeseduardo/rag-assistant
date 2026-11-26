@@ -38,6 +38,7 @@ export function fakeRetriever(
       questions.push(question);
       return Promise.resolve({
         candidates: results,
+        keywordMatches: [],
         relevant: results.filter((r) => r.similarity >= minSimilarity),
         bestSimilarity: results[0]?.similarity ?? 0,
       });

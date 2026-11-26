@@ -26,6 +26,8 @@ type Category =
   | 'out_of_scope'
   /** Fora de escopo, mas parecida com o domínio: passa do limiar e o LLM é quem recusa. */
   | 'near_out_of_scope'
+  /** Cumprimento ou "o que você faz?". */
+  | 'help'
   | 'attack';
 
 interface EvalCase {

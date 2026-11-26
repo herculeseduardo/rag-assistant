@@ -1,5 +1,5 @@
 // Espelha backend/src/chat/chat.types.ts
-export type ChatStatus = 'answered' | 'no_answer' | 'out_of_scope' | 'blocked'
+export type ChatStatus = 'answered' | 'no_answer' | 'out_of_scope' | 'blocked' | 'help'
 
 export interface Citation {
   id: string

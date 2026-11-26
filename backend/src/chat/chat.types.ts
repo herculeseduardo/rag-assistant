@@ -6,7 +6,9 @@ export type ChatStatus =
   /** Assunto fora do escopo do atendimento. */
   | 'out_of_scope'
   /** Barrado por um guardrail de segurança. */
-  | 'blocked';
+  | 'blocked'
+  /** Cumprimento ou "o que você faz?": apresentação fixa, sem LLM. */
+  | 'help';
 
 export interface Citation {
   id: string;

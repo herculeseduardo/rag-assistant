@@ -1,0 +1,30 @@
+import { isHelpRequest } from './help-intent';
+
+describe('isHelpRequest', () => {
+  it.each([
+    'oi',
+    'Olá!',
+    'Bom dia',
+    'o que pode me apresentar?',
+    'O que você faz?',
+    'O que você sabe responder?',
+    'Como você pode me ajudar?',
+    'Em que pode me ajudar?',
+    'Quem é você?',
+    'ajuda',
+    'Quais assuntos você atende?',
+  ])('reconhece "%s"', (q) => {
+    expect(isHelpRequest(q)).toBe(true);
+  });
+
+  it.each([
+    'oi, como reseto o hub?',
+    'fale sobre instalação',
+    'O que fazer se o LED ficar vermelho?',
+    'O que o plano gratuito oferece?',
+    'O que vem na caixa?',
+    'Qual é a capital da França?',
+  ])('não confunde com pergunta real: "%s"', (q) => {
+    expect(isHelpRequest(q)).toBe(false);
+  });
+});

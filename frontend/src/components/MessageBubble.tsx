@@ -7,6 +7,7 @@ const STATUS: Record<ChatStatus, { label: string; className: string }> = {
   no_answer: { label: 'Sem resposta na documentação', className: 'text-amber-700' },
   out_of_scope: { label: 'Fora do escopo', className: 'text-violet-700' },
   blocked: { label: 'Bloqueado por segurança', className: 'text-rose-700' },
+  help: { label: 'Atendimento', className: 'text-sky-700' },
 }
 
 /** Markdown mínimo: listas e negrito, sem HTML arbitrário (evita XSS). */

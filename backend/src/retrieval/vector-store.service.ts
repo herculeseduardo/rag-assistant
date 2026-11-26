@@ -70,35 +70,86 @@ export class VectorStoreService {
    * prompt injection na ingestão nunca são recuperados.
    */
   async search(queryEmbedding: number[], k: number): Promise<SearchResult[]> {
-    const rows = await this.dataSource.query<
-      (Omit<DocumentChunkEntity, 'embedding'> & {
-        chunk_index: number;
-        similarity: string;
-      })[]
-    >(
+    const rows = await this.dataSource.query<SearchRow[]>(
       `SELECT source, title, section, chunk_index, content,
               1 - (embedding <=> $1::vector) AS similarity
          FROM document_chunks
         WHERE flagged_injection = false
         ORDER BY embedding <=> $1::vector
         LIMIT $2`,
-      [`[${queryEmbedding.join(',')}]`, k],
+      [toPgVector(queryEmbedding), k],
     );
+    return rows.map(toSearchResult);
+  }
 
-    return rows.map((r) => ({
-      chunk: {
-        id: `${r.source}#${r.chunk_index}`,
-        source: r.source,
-        title: r.title,
-        section: r.section,
-        index: r.chunk_index,
-        content: r.content,
-      },
-      similarity: Number(r.similarity),
-    }));
+  /**
+   * Busca por palavra-chave no título e na seção dos trechos (full-text do
+   * Postgres, com radicais em português e sem acentos). Complementa a busca
+   * vetorial em perguntas curtas e vagas ("fale sobre instalação"), cujo
+   * embedding fica diluído e abaixo do limiar.
+   *
+   * Termos presentes em mais de `maxDocFrequency` dos trechos ("zenit", "hub")
+   * são ignorados: não distinguem um assunto do outro (mesma ideia do IDF).
+   * Os resultados vêm ordenados pela similaridade vetorial.
+   */
+  async keywordSearch(
+    question: string,
+    queryEmbedding: number[],
+    k: number,
+    maxDocFrequency = 0.25,
+  ): Promise<SearchResult[]> {
+    const rows = await this.dataSource.query<SearchRow[]>(
+      `WITH chunks AS (
+         SELECT *, to_tsvector('portuguese', unaccent(title || ' ' || section)) AS terms
+           FROM document_chunks
+          WHERE flagged_injection = false
+       ),
+       stats AS (
+         SELECT word, ndoc FROM ts_stat($$
+           SELECT to_tsvector('portuguese', unaccent(title || ' ' || section))
+             FROM document_chunks WHERE flagged_injection = false $$)
+       ),
+       query_terms AS (
+         SELECT q.lexeme
+           FROM unnest(tsvector_to_array(to_tsvector('portuguese', unaccent($1)))) AS q(lexeme)
+           JOIN stats s ON s.word = q.lexeme
+          WHERE s.ndoc <= $3::float8 * (SELECT count(*) FROM chunks)
+       )
+       SELECT source, title, section, chunk_index, content,
+              1 - (embedding <=> $2::vector) AS similarity
+         FROM chunks
+        WHERE tsvector_to_array(terms) && ARRAY(SELECT lexeme FROM query_terms)
+        ORDER BY embedding <=> $2::vector
+        LIMIT $4`,
+      [question, toPgVector(queryEmbedding), maxDocFrequency, k],
+    );
+    return rows.map(toSearchResult);
   }
 
   async countChunks(): Promise<number> {
     return this.repo.count();
   }
+}
+
+type SearchRow = Pick<
+  DocumentChunkEntity,
+  'source' | 'title' | 'section' | 'content'
+> & { chunk_index: number; similarity: string };
+
+function toPgVector(v: number[]): string {
+  return `[${v.join(',')}]`;
+}
+
+function toSearchResult(r: SearchRow): SearchResult {
+  return {
+    chunk: {
+      id: `${r.source}#${r.chunk_index}`,
+      source: r.source,
+      title: r.title,
+      section: r.section,
+      index: r.chunk_index,
+      content: r.content,
+    },
+    similarity: Number(r.similarity),
+  };
 }

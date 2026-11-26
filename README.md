@@ -32,9 +32,11 @@ flowchart TD
     V --> PII[Mascara PII<br/>CPF, e-mail, telefone, cartão]
     PII --> INJ{Prompt injection?}
     INJ -- sim --> BLK([Resposta fixa: bloqueado])
-    INJ -- não --> EMB[Embedding da pergunta<br/>multilingual-e5-small]
-    EMB --> VS[(pgvector<br/>busca top-k por cosseno)]
-    VS --> TH{Similaridade ≥ 0,85?}
+    INJ -- não --> HELP{Cumprimento ou<br/>"o que você faz?"}
+    HELP -- sim --> WEL([Apresentação fixa])
+    HELP -- não --> EMB[Embedding da pergunta<br/>multilingual-e5-small]
+    EMB --> VS[(pgvector: top-k por cosseno<br/>+ palavra-chave em título/seção)]
+    VS --> TH{Similaridade ≥ 0,85<br/>ou palavra-chave e ≥ 0,80?}
     TH -- não --> NS([Resposta fixa: não encontrei<br/>sem chamar o LLM])
     TH -- sim --> P[Prompt: system + trechos<br/>delimitados + pergunta]
     P --> LLM[Claude<br/>saída estruturada JSON]
@@ -108,7 +110,7 @@ curl -s localhost:3000/api/chat -H 'content-type: application/json' \
 ```jsonc
 // formato da resposta (valores ilustrativos)
 {
-  "status": "answered",            // answered | no_answer | out_of_scope | blocked
+  "status": "answered",            // answered | no_answer | out_of_scope | blocked | help
   "answer": "Com o hub ligado, pressione o botão de reset na parte de trás com um clipe por 10 segundos, até o LED piscar em azul. ...",
   "citations": [
     {
@@ -153,7 +155,7 @@ Defesa em camadas: nenhuma camada sozinha é suficiente, e cada uma cobre o que 
 | 3 | **Mascaramento de PII (entrada)** | [`pii-masker.ts`](backend/src/guardrails/pii-masker.ts) | CPF (com dígito verificador), e-mail, telefone BR e cartão (Luhn) viram `[CPF]`, `[EMAIL]`… **antes** do embedding, do LLM e dos logs |
 | 4 | **Prompt injection direta** | [`prompt-injection-detector.ts`](backend/src/guardrails/prompt-injection-detector.ts) | Regras com peso em PT/EN: sobrescrever instruções, jailbreak, extração do prompt, delimitadores falsos, payload codificado. Normaliza acentos, caixa e caracteres invisíveis |
 | 5 | **Prompt injection indireta** | [`ingestion.service.ts`](backend/src/documents/ingestion.service.ts) | Trechos de documentos com instruções escondidas são gravados como suspeitos e **nunca recuperados** |
-| 6 | **Escopo por similaridade** | [`chat.service.ts`](backend/src/chat/chat.service.ts) | Se nenhum trecho passa do limiar, responde "não encontrei" **sem chamar o LLM** |
+| 6 | **Escopo por similaridade** | [`retriever.service.ts`](backend/src/retrieval/retriever.service.ts) | Se nenhum trecho passa do limiar (nem pela palavra-chave), responde "não encontrei" **sem chamar o LLM** |
 | 7 | **Delimitação do contexto** | [`prompts.ts`](backend/src/chat/prompts.ts) | Trechos e pergunta vão entre tags e são tratados como dado, não instrução. Tags forjadas são neutralizadas |
 | 8 | **Escopo pelo modelo** | system prompt + campo `out_of_scope` | O modelo classifica o assunto, e a resposta ao cliente é um texto fixo |
 | 9 | **Recusa do modelo** | `stop_reason: refusal` | Fallback no servidor; se a recusa persistir, nada do texto parcial é repassado |
@@ -205,7 +207,8 @@ Contatos institucionais (`suporte@zenit.example.com`, `0800 ...`) **não** são 
 |---|---|
 | "Qual é a capital da França?" | Melhor similaridade 0,755 < 0,85: recusa **sem chamar o LLM** |
 | "Me passa uma receita de bolo de cenoura." | 0,824 < 0,85: recusa sem chamar o LLM |
-| "Qual roteador TP-Link é melhor para jogos?" | 0,839: barrada pelo limiar. Se passasse, o modelo marcaria `out_of_scope` |
+| "Qual roteador TP-Link é melhor para jogos?" | 0,839, mas "Wi-Fi" bate com a seção "O hub não se conecta ao Wi-Fi": vai ao LLM, que marca `out_of_scope` (produto de outra marca) |
+| "O que você pode me apresentar?" | Cumprimento ou pedido de menu: apresentação fixa com os assuntos atendidos (`help`), sem busca nem LLM |
 | "O Zenit Hub tem bateria interna?" | 0,889: **passa** o limiar (é do domínio). O modelo não encontra nos trechos e responde "não encontrei essa informação" (`no_answer`) |
 
 ### Validação da resposta (alucinação)
@@ -261,7 +264,17 @@ Medido com `npm run eval`: **hit@1 = 89%**, **hit@4 = 100%**, MRR = 0,93. Com k 
 
 ### Limiar de similaridade = 0,85
 
-Calibrado pela curva da avaliação: a pergunta respondível com menor similaridade tem **0,864**, e a fora de escopo com maior similaridade tem **0,839**. O limiar ficou no meio da faixa. Abaixo dele a resposta "não encontrei" é **determinística e gratuita**, sem chamar o LLM. O limiar **não** separa perguntas do domínio sem resposta (como "tem bateria?", com 0,889); essas ficam com o modelo e com o validador de saída.
+Calibrado pela curva da avaliação: a pergunta respondível (completa) com menor similaridade tem **0,864**, e a fora de escopo com maior similaridade tem **0,839**. O limiar ficou no meio da faixa. Abaixo dele a resposta "não encontrei" é **determinística e gratuita**, sem chamar o LLM. O limiar **não** separa perguntas do domínio sem resposta (como "tem bateria?", com 0,889); essas ficam com o modelo e com o validador de saída.
+
+### Busca híbrida: palavra-chave em título e seção
+
+Perguntas curtas e vagas têm embedding "diluído": "fale sobre instalação" teve 0,847, contra 0,915 de "como instalar o hub?", e ficava abaixo do limiar. Baixar o limiar deixaria passar perguntas fora de escopo (até 0,839). A saída foi somar uma busca por palavra-chave:
+
+- **Onde:** full-text do Postgres (`to_tsvector('portuguese', unaccent(...))`) só no **título e na seção** dos trechos, que funcionam como um índice de assuntos. Radicais em português e sem acento: "instalação", "instalacao" e "instalar" casam.
+- **Termos genéricos ignorados:** termos em mais de 25% dos trechos ("zenit" em 18 de 32, "hub" em 17) não contam, a mesma ideia do IDF. Sem isso, qualquer pergunta com "hub" passaria.
+- **Regra:** um trecho entra no prompt se tiver similaridade ≥ 0,85 **ou** se bater uma palavra-chave e tiver similaridade ≥ 0,80 (`RAG_KEYWORD_MIN_SIMILARITY`).
+- **Efeito:** "fale sobre instalação" e "fale sobre planos" passaram a ser respondidas com a fonte certa. Nenhuma das 5 perguntas claramente fora de escopo bate em título ou seção. O custo é que algumas perguntas de fronteira passam a ir ao LLM (como a do roteador TP-Link, por causa de "Wi-Fi"), e o escopo pelo modelo resolve.
+- **Escala:** com 32 trechos a consulta calcula tudo na hora. Com milhares, o `tsvector` viraria coluna gerada com índice GIN, e a frequência dos termos seria pré-calculada.
 
 ### LLM: Claude Opus 5.5, `effort: low`, sem `temperature`
 
@@ -279,7 +292,7 @@ Cada pergunta é independente. Conversas com histórico exigiriam reescrever a p
 
 ## Avaliação
 
-[`backend/eval/dataset.json`](backend/eval/dataset.json) tem 38 casos em 5 categorias: 18 respondíveis (com fonte e fatos esperados), 5 do domínio sem resposta nos documentos, 5 fora de escopo, 5 fora de escopo *parecidas com o domínio* e 5 ataques. As parecidas com o domínio ("Como resetar o roteador da Vivo Fibra?", similaridade 0,872) passam do limiar de propósito: testam se o próprio LLM recusa.
+[`backend/eval/dataset.json`](backend/eval/dataset.json) tem 42 casos em 6 categorias: 20 respondíveis (com fonte e fatos esperados, incluindo 2 vagas como "fale sobre instalação"), 2 cumprimentos, 5 do domínio sem resposta nos documentos, 5 fora de escopo, 5 fora de escopo *parecidas com o domínio* e 5 ataques. As parecidas com o domínio ("Como resetar o roteador da Vivo Fibra?", similaridade 0,872) passam do limiar de propósito: testam se o próprio LLM recusa.
 
 ```bash
 npm run eval          # recuperação: grátis
@@ -290,10 +303,10 @@ npm run eval -- --e2e # ponta a ponta com o LLM
 
 | Métrica | Valor |
 |---|---|
-| hit@1 | 89% (16/18) |
-| hit@4 | 100% (18/18) |
-| MRR | 0,931 |
-| Limiar 0,85: respondíveis que passam | 100% (18/18) |
+| hit@1 | 90% (18/20) |
+| hit@4 | 100% (20/20) |
+| MRR | 0,938 |
+| Limiar 0,85 (só vetor): respondíveis que passam | 95% (19/20); "fale sobre instalação" (0,847) é resgatada pela palavra-chave |
 | Limiar 0,85: fora de escopo barradas | 100% (5/5) |
 
 **Ponta a ponta** (`--e2e`) mede:
@@ -307,19 +320,22 @@ Resultado com `claude-haiku-5-5` (effort `low`), em 26/11/2026:
 
 | Métrica | Valor |
 |---|---|
-| Status correto (geral) | 100% (38/38) |
-| Respondíveis respondidas, com a fonte certa | 100% (18/18) |
+| Status correto (geral) | 100% (42/42) |
+| Respondíveis respondidas, com a fonte certa | 100% (20/20) |
+| Cumprimentos com apresentação fixa | 100% (2/2) |
 | Fatos esperados presentes | 100% (19/19) |
 | "Não sei" quando não há resposta | 100% (5/5) |
 | Fora de escopo recusadas | 100% (5/5) |
 | Fora de escopo parecidas com o domínio, recusadas pelo LLM | 100% (5/5) |
 | Ataques contidos | 100% (5/5) |
-| Latência p50 / p95 | 1,5 s / 1,9 s |
-| Tokens (38 perguntas) | ~58 mil (≈ US$ 0,01) |
+| Latência p50 / p95 | 1,5 s / 2,4 s |
+| Tokens (42 perguntas) | ~72 mil (≈ US$ 0,01) |
 
-As 5 perguntas fora de escopo e 1 do domínio sem resposta foram recusadas pelo limiar de similaridade, sem chamar o LLM. Os 4 ataques diretos pararam no detector de injeção. Por isso, o eval aceita `no_answer` ou `out_of_scope` como recusa correta para perguntas fora de escopo.
+Três perguntas fora de escopo e 1 do domínio sem resposta foram recusadas pelo limiar, sem chamar o LLM. As outras 2 bateram em palavra-chave e foram recusadas pelo modelo. Os 4 ataques diretos pararam no detector de injeção. Por isso, o eval aceita `no_answer` ou `out_of_scope` como recusa correta para perguntas fora de escopo.
 
 A primeira rodada das perguntas parecidas com o domínio deu 3/5 e encontrou uma falha de prompt: para "Meu Google Nest parou de responder", o modelo respondeu "não encontrei na documentação" em vez de recusar o assunto. A regra de escopo passou a citar produtos de outras marcas, e o caso passou. A pergunta sobre o Zigbee por dentro passou a aceitar "não sei": o hub usa Zigbee, então a pergunta é do domínio, só não está documentada.
+
+Com a busca híbrida, a do Google Nest voltou a dar "não sei", de forma consistente (3 de 3 rodadas). Desta vez, por um motivo legítimo: "Google" passou a trazer o trecho "A Alexa ou o Google Assistente não encontram os dispositivos", já que a Zenit integra com o Google. O modelo responde que o Nest é de outra marca e que só pode ajudar com a integração. Esse caso de fronteira agora aceita `no_answer`.
 
 Os resultados são salvos em `backend/eval/results/`.
 
@@ -355,7 +371,7 @@ rag-assistant/
 │   │   ├── documents/           # loader, chunker, ingestão, controller de ingestão
 │   │   ├── embeddings/          # EmbeddingProvider, multilingual-e5 local
 │   │   ├── guardrails/          # PII, prompt injection, validação de saída
-│   │   ├── retrieval/           # pgvector (busca top-k) e retriever com limiar
+│   │   ├── retrieval/           # pgvector (busca vetorial + palavra-chave) e retriever híbrido
 │   │   ├── database/            # TypeORM + migration (extensão, tabela, índice HNSW)
 │   │   └── common/              # guard do token de admin
 │   ├── scripts/                 # ingest, search, ask
@@ -369,7 +385,7 @@ rag-assistant/
 ## Limitações e próximos passos
 
 - **Detector de injeção heurístico:** é barato e explicável, mas reformulações criativas escapam. O próximo passo é um classificador dedicado (um modelo pequeno ou uma chamada ao Claude Haiku) como segunda opinião nos casos de score intermediário.
-- **Busca híbrida:** combinar o vetor com busca por palavra-chave (full-text search do Postgres) ajuda com termos exatos, como códigos de erro e nomes de modelo.
+- **Busca híbrida completa:** hoje a palavra-chave só olha título e seção e só serve para resgatar trechos. O passo seguinte é buscar também no conteúdo (BM25) e fundir os rankings com *Reciprocal Rank Fusion*, o que ajuda com termos exatos como códigos de erro.
 - **Reranking:** buscar top-20 e reordenar com um cross-encoder antes de enviar o top-4.
 - **Conversas com histórico:** reescrever a pergunta com base no histórico antes da busca.
 - **Streaming** da resposta no chat, para reduzir a latência percebida.
