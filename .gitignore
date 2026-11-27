@@ -29,3 +29,6 @@ models-cache/
 
 # Resultados locais da avaliação
 backend/eval/results/
+
+# anotações pessoais
+nao_versiona/
