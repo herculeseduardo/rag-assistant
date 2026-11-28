@@ -10,6 +10,12 @@ export type ChatStatus =
   /** Cumprimento ou "o que você faz?": apresentação fixa, sem LLM. */
   | 'help';
 
+/** Um turno anterior da conversa, como o frontend envia. Não é confiável. */
+export interface ChatTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
 export interface Citation {
   id: string;
   source: string;
@@ -41,5 +47,7 @@ export interface ChatResult {
     model?: string;
     usage?: { inputTokens: number; outputTokens: number };
     retrieved: { id: string; similarity: number }[];
+    /** Pergunta reescrita a partir do histórico, quando houve reescrita. */
+    rewrittenQuestion?: string;
   };
 }

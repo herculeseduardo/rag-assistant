@@ -55,7 +55,7 @@ export const ANSWER_JSON_SCHEMA = {
  */
 export function neutralizeTags(text: string): string {
   return text.replace(
-    /<\/?\s*(documentos?|pergunta_do_cliente)\b[^>]*>/gi,
+    /<\/?\s*(documentos?|pergunta_do_cliente|historico|mensagem|pergunta_atual)\b[^>]*>/gi,
     '[tag removida]',
   );
 }

@@ -1,13 +1,14 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { LLM_PROVIDER } from '../ai/llm-provider.interface';
+import { LLM_PROVIDER, LlmResponse } from '../ai/llm-provider.interface';
 import type { LlmProvider } from '../ai/llm-provider.interface';
 import { GuardrailsService } from '../guardrails/guardrails.service';
 import { RetrieverService } from '../retrieval/retriever.service';
 import { SearchResult } from '../retrieval/vector-store.service';
-import { ChatResult, Citation, GuardrailEvent } from './chat.types';
+import { ChatResult, ChatTurn, Citation, GuardrailEvent } from './chat.types';
 import { isHelpRequest } from './help-intent';
 import { MESSAGES } from './messages';
 import { ANSWER_JSON_SCHEMA, SYSTEM_PROMPT, buildUserMessage } from './prompts';
+import { QueryRewriter } from './query-rewriter';
 
 /**
  * Orquestra o fluxo de RAG com guardrails:
@@ -15,6 +16,8 @@ import { ANSWER_JSON_SCHEMA, SYSTEM_PROMPT, buildUserMessage } from './prompts';
  *  pergunta
  *   → [entrada] mascara PII, bloqueia prompt injection
  *   → cumprimento ou "o que você faz?"? apresentação fixa
+ *   → com histórico: guardrails em cada turno, reescreve a pergunta como
+ *     pergunta completa e passa a reescrita de novo pelos guardrails
  *   → busca híbrida: vetorial top-k + palavra-chave em título/seção
  *   → [escopo] nada relevante? responde "não sei" sem chamar o LLM
  *   → prompt (system + trechos delimitados + pergunta)
@@ -25,25 +28,42 @@ import { ANSWER_JSON_SCHEMA, SYSTEM_PROMPT, buildUserMessage } from './prompts';
 @Injectable()
 export class ChatService {
   private readonly logger = new Logger(ChatService.name);
+  private readonly rewriter: QueryRewriter;
 
   constructor(
     private readonly retriever: RetrieverService,
     @Inject(LLM_PROVIDER) private readonly llm: LlmProvider,
     private readonly guardrails: GuardrailsService,
-  ) {}
+  ) {
+    this.rewriter = new QueryRewriter(llm);
+  }
 
-  async ask(rawQuestion: string): Promise<ChatResult> {
+  async ask(
+    rawQuestion: string,
+    rawHistory: ChatTurn[] = [],
+  ): Promise<ChatResult> {
     const started = Date.now();
     const events: GuardrailEvent[] = [];
     let retrieved: ChatResult['meta']['retrieved'] = [];
+    let rewrittenQuestion: string | undefined;
+    let rewriteUsage: LlmResponse['usage'] | undefined;
     const finish = (
       partial: Omit<ChatResult, 'guardrails' | 'meta'>,
       meta: Partial<ChatResult['meta']> = {},
-    ): ChatResult => ({
-      ...partial,
-      guardrails: events,
-      meta: { latencyMs: Date.now() - started, retrieved, ...meta },
-    });
+    ): ChatResult => {
+      const usage = sumUsage(rewriteUsage, meta.usage);
+      return {
+        ...partial,
+        guardrails: events,
+        meta: {
+          latencyMs: Date.now() - started,
+          retrieved,
+          ...(rewrittenQuestion && { rewrittenQuestion }),
+          ...meta,
+          ...(usage && { usage }),
+        },
+      };
+    };
 
     // 1. Guardrails de entrada
     const input = this.guardrails.checkInput(rawQuestion);
@@ -55,7 +75,7 @@ export class ChatService {
         citations: [],
       });
     }
-    const question = input.sanitized;
+    let question = input.sanitized;
 
     if (isHelpRequest(question)) {
       return finish({
@@ -63,6 +83,34 @@ export class ChatService {
         answer: MESSAGES.welcome,
         citations: [],
       });
+    }
+
+    // Conversa com histórico: "e por ano?" vira "Quanto custa o Zenit+ por ano?"
+    const history = this.guardrails.checkHistory(rawHistory);
+    events.push(...history.events);
+    if (history.turns.length) {
+      const rewrite = await this.rewriter.rewrite(question, history.turns);
+      rewriteUsage = rewrite.usage;
+      if (rewrite.rewritten) {
+        // A saída do LLM também é entrada não confiável: o histórico pode ter
+        // induzido uma reescrita maliciosa. Passa pelos mesmos guardrails.
+        const check = this.guardrails.checkInput(rewrite.question);
+        events.push(
+          ...check.events.map((e) => ({
+            ...e,
+            detail: `pergunta reescrita: ${e.detail}`,
+          })),
+        );
+        if (check.blocked) {
+          return finish({
+            status: 'blocked',
+            answer: MESSAGES.blockedInjection,
+            citations: [],
+          });
+        }
+        question = check.sanitized;
+        rewrittenQuestion = question;
+      }
     }
 
     // 2. Busca híbrida (vetorial + palavra-chave)
@@ -176,6 +224,18 @@ function toCitations(ids: string[], results: SearchResult[]): Citation[] {
       },
     ];
   });
+}
+
+function sumUsage(
+  a?: LlmResponse['usage'],
+  b?: LlmResponse['usage'],
+): LlmResponse['usage'] | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  return {
+    inputTokens: a.inputTokens + b.inputTokens,
+    outputTokens: a.outputTokens + b.outputTokens,
+  };
 }
 
 function round(n: number): number {

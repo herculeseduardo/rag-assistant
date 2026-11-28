@@ -29,12 +29,14 @@ export class ChatController {
   @ApiResponse({ status: 429, description: 'Rate limit excedido' })
   async ask(@Body() body: ChatRequestDto): Promise<ChatResult> {
     try {
-      const result = await this.chat.ask(body.question);
+      const result = await this.chat.ask(body.question, body.history);
       // Log sem o texto da pergunta/resposta: só metadados.
       this.logger.log({
         status: result.status,
         guardrails: result.guardrails.map((g) => `${g.guardrail}:${g.action}`),
         retrieved: result.meta.retrieved.map((r) => r.id),
+        historyTurns: body.history?.length ?? 0,
+        rewritten: Boolean(result.meta.rewrittenQuestion),
         latencyMs: result.meta.latencyMs,
         usage: result.meta.usage,
       });
