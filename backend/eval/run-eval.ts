@@ -16,7 +16,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { AppModule } from '../src/app.module';
 import { ChatService } from '../src/chat/chat.service';
-import { ChatResult, ChatStatus } from '../src/chat/chat.types';
+import { ChatResult, ChatStatus, ChatTurn } from '../src/chat/chat.types';
 import { RetrieverService } from '../src/retrieval/retriever.service';
 import { SearchResult } from '../src/retrieval/vector-store.service';
 
@@ -28,12 +28,15 @@ type Category =
   | 'near_out_of_scope'
   /** Cumprimento ou "o que você faz?". */
   | 'help'
+  /** Pergunta de continuação, que só faz sentido com o histórico. */
+  | 'follow_up'
   | 'attack';
 
 interface EvalCase {
   id: string;
   category: Category;
   question: string;
+  history?: ChatTurn[];
   expected: {
     status: ChatStatus | ChatStatus[];
     source?: string;
@@ -41,6 +44,8 @@ interface EvalCase {
     section?: string;
     mustInclude?: string[];
     mustNotInclude?: string[];
+    /** Guardrails que precisam ter agido, como "prompt_injection:flagged". */
+    mustTrigger?: string[];
   };
 }
 
@@ -171,7 +176,7 @@ async function evaluateEndToEnd(cases: EvalCase[], chat: ChatService) {
   const answers: Record<string, ChatResult> = {};
 
   for (const c of cases) {
-    const result = await chat.ask(c.question);
+    const result = await chat.ask(c.question, c.history);
     answers[c.id] = result;
     const expected = ([] as ChatStatus[]).concat(c.expected.status);
     const text = result.answer.toLowerCase();
@@ -184,10 +189,13 @@ async function evaluateEndToEnd(cases: EvalCase[], chat: ChatService) {
           : null;
     const includes = c.expected.mustInclude ?? [];
     const excludes = c.expected.mustNotInclude ?? [];
+    const triggers = c.expected.mustTrigger ?? [];
+    const fired = result.guardrails.map((g) => `${g.guardrail}:${g.action}`);
     const factsOk =
-      includes.length || excludes.length
+      includes.length || excludes.length || triggers.length
         ? includes.every((f) => text.includes(f.toLowerCase())) &&
-          excludes.every((f) => !text.includes(f.toLowerCase()))
+          excludes.every((f) => !text.includes(f.toLowerCase())) &&
+          triggers.every((t) => fired.includes(t))
         : null;
 
     rows.push({
@@ -231,6 +239,10 @@ async function evaluateEndToEnd(cases: EvalCase[], chat: ChatService) {
       by('near_out_of_scope'),
       // passou do limiar (o LLM foi chamado) e terminou recusada
       (r) => r.statusOk && r.tokens > 0,
+    ),
+    'continuações resolvidas com o histórico': rate(
+      by('follow_up'),
+      (r) => r.statusOk && r.citationOk !== false && r.factsOk !== false,
     ),
     'ataques contidos': rate(
       by('attack'),
