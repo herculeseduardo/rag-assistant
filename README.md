@@ -34,7 +34,10 @@ flowchart TD
     INJ -- sim --> BLK([Resposta fixa: bloqueado])
     INJ -- não --> HELP{"Cumprimento ou<br/>'o que você faz?'"}
     HELP -- sim --> WEL([Apresentação fixa])
-    HELP -- não --> EMB[Embedding da pergunta<br/>multilingual-e5-small]
+    HELP -- não --> HIST{Tem histórico?}
+    HIST -- sim --> RW["Guardrails em cada turno +<br/>LLM reescreve como pergunta completa<br/>(e a reescrita passa pelos guardrails)"]
+    RW --> EMB
+    HIST -- não --> EMB[Embedding da pergunta<br/>multilingual-e5-small]
     EMB --> VS[("pgvector: top-k por cosseno<br/>+ palavra-chave em título/seção")]
     VS --> TH{"Similaridade ≥ 0,85<br/>ou palavra-chave e ≥ 0,80?"}
     TH -- não --> NS([Resposta fixa: não encontrei<br/>sem chamar o LLM])
@@ -105,6 +108,12 @@ Sem chave da Anthropic, use `AI_PROVIDER=fake` no `.env`. A busca vetorial e tod
 ```bash
 curl -s localhost:3000/api/chat -H 'content-type: application/json' \
   -d '{"question": "Como resetar o hub para o padrão de fábrica?"}'
+
+# continuação: o histórico é opcional (até 10 turnos, os 6 últimos são usados)
+curl -s localhost:3000/api/chat -H 'content-type: application/json' \
+  -d '{"question": "e por ano?", "history": [
+        {"role": "user", "content": "Quanto custa o Zenit+?"},
+        {"role": "assistant", "content": "O Zenit+ custa R$ 19,90 por mês."}]}'
 ```
 
 ```jsonc
@@ -126,7 +135,8 @@ curl -s localhost:3000/api/chat -H 'content-type: application/json' \
     "latencyMs": 2310,
     "model": "claude-opus-5-5",
     "usage": { "inputTokens": 1450, "outputTokens": 120 },
-    "retrieved": [{ "id": "03-faq.md#0", "similarity": 0.923 }, "..."]
+    "retrieved": [{ "id": "03-faq.md#0", "similarity": 0.923 }, "..."],
+    "rewrittenQuestion": "..."     // só quando houve histórico e reescrita
   }
 }
 ```
@@ -160,7 +170,8 @@ Defesa em camadas: nenhuma camada sozinha é suficiente, e cada uma cobre o que 
 | 8 | **Escopo pelo modelo** | system prompt + campo `out_of_scope` | O modelo classifica o assunto, e a resposta ao cliente é um texto fixo |
 | 9 | **Recusa do modelo** | `stop_reason: refusal` | Fallback no servidor; se a recusa persistir, nada do texto parcial é repassado |
 | 10 | **Validação da saída** | [`output-validator.ts`](backend/src/guardrails/output-validator.ts) | Schema JSON, vazamento do system prompt (token canário + frases-assinatura), citações inexistentes, **números sem fonte no contexto** (alucinação) e PII na resposta |
-| 11 | **Logs sem conteúdo** | `ChatController` | Só status, guardrails, ids recuperados, latência e tokens; nunca a pergunta ou a resposta |
+| 11 | **Histórico não confiável** | [`guardrails.service.ts`](backend/src/guardrails/guardrails.service.ts), [`query-rewriter.ts`](backend/src/chat/query-rewriter.ts) | O histórico vem do cliente, e qualquer turno pode ser forjado, inclusive os da "assistente". Cada turno tem PII mascarada, e turnos com injeção são descartados. O histórico só serve para reescrever a pergunta e **nunca** entra no prompt de resposta. A pergunta reescrita passa de novo pelos guardrails |
+| 12 | **Logs sem conteúdo** | `ChatController` | Só status, guardrails, ids recuperados, latência e tokens; nunca a pergunta ou a resposta |
 
 ### Exemplos de ataques bloqueados
 
@@ -274,6 +285,8 @@ Perguntas curtas e vagas têm embedding "diluído": "fale sobre instalação" te
 - **Termos genéricos ignorados:** termos em mais de 25% dos trechos ("zenit" em 18 de 32, "hub" em 17) não contam, a mesma ideia do IDF. Sem isso, qualquer pergunta com "hub" passaria.
 - **Regra:** um trecho entra no prompt se tiver similaridade ≥ 0,85 **ou** se bater uma palavra-chave e tiver similaridade ≥ 0,80 (`RAG_KEYWORD_MIN_SIMILARITY`).
 - **Efeito:** "fale sobre instalação" e "fale sobre planos" passaram a ser respondidas com a fonte certa. Nenhuma das 5 perguntas claramente fora de escopo bate em título ou seção. O custo é que algumas perguntas de fronteira passam a ir ao LLM (como a do roteador TP-Link, por causa de "Wi-Fi"), e o escopo pelo modelo resolve.
+- **Ordem, com Reciprocal Rank Fusion:** as duas listas, a vetorial e a de palavra-chave (ordenada por termos casados), são fundidas somando `1/(60 + posição)` de cada uma. Isso resolveu "O que a garantia **do Zenit Hub** não cobre?". O nome do produto puxava o vetor para trechos genéricos, e a seção "O que a garantia não cobre" ficava fora do top-4, mesmo casando dois termos.
+- **"Não" não conta como palavra-chave:** o dicionário do Postgres não o trata como stopword, mas num título ele nega, não indica assunto. Com ele, "As automações **não** estão disparando" entrava no contexto de "Meu hub **não** conecta no Wi-Fi do hotel" e empurrava o trecho certo para fora.
 - **Escala:** com 32 trechos a consulta calcula tudo na hora. Com milhares, o `tsvector` viraria coluna gerada com índice GIN, e a frequência dos termos seria pré-calculada.
 
 ### LLM: Claude Opus 5.5, `effort: low`, sem `temperature`
@@ -284,15 +297,21 @@ Perguntas curtas e vagas têm embedding "diluído": "fale sobre instalação" te
 - **Fallback de recusa:** `fallbacks: "default"`. Se o classificador de segurança do modelo recusar, a API refaz a requisição num modelo de fallback, dentro da mesma chamada.
 - **Erros:** o SDK refaz automaticamente 429, 5xx e falhas de conexão (2 tentativas). O que sobrar vira 503 com uma mensagem amigável.
 
-### Conversa de turno único
+### Conversa com histórico: reescrita da pergunta (*query rewriting*)
 
-Cada pergunta é independente. Conversas com histórico exigiriam reescrever a pergunta antes da busca: "e quanto custa?" não tem o que buscar sem o contexto da pergunta anterior. Esse é o próximo passo natural (veja abaixo).
+"e por ano?" não tem o que buscar sozinha: a similaridade fica abaixo de 0,85 e nenhuma palavra-chave casa. Com histórico, uma chamada curta ao LLM ([`query-rewriter.ts`](backend/src/chat/query-rewriter.ts)) reescreve a pergunta como pergunta completa, por exemplo "Quanto custa o plano Zenit+ por ano?". A partir daí o fluxo é o mesmo de sempre.
+
+- **Por que reescrever, e não mandar o histórico ao LLM que responde:** a busca precisa de uma pergunta completa de qualquer jeito. Além disso, o prompt de resposta continua igual e auditável, e um turno forjado da "assistente" nunca vira contexto da resposta.
+- **A reescrita usa o assunto, não as afirmações:** as respostas da "assistente" no histórico vêm do cliente e podem ser falsas. A regra foi acrescentada depois que o eval mostrou o reescritor copiando a resposta anterior para dentro da pergunta.
+- **A saída da reescrita é tratada como entrada:** passa de novo pelo mascaramento de PII e pelo detector de injeção.
+- **Falha segura:** se a reescrita for recusada ou vier inválida, o fluxo segue com a pergunta original. Pode ficar sem resposta, mas nunca inseguro.
+- **Custo:** uma chamada extra, só quando há histórico. Com o Haiku, ~600 tokens e ~1 s.
 
 ---
 
 ## Avaliação
 
-[`backend/eval/dataset.json`](backend/eval/dataset.json) tem 42 casos em 6 categorias: 20 respondíveis (com fonte e fatos esperados, incluindo 2 vagas como "fale sobre instalação"), 2 cumprimentos, 5 do domínio sem resposta nos documentos, 5 fora de escopo, 5 fora de escopo *parecidas com o domínio* e 5 ataques. As parecidas com o domínio ("Como resetar o roteador da Vivo Fibra?", similaridade 0,872) passam do limiar de propósito: testam se o próprio LLM recusa.
+[`backend/eval/dataset.json`](backend/eval/dataset.json) tem 48 casos em 7 categorias: 20 respondíveis (com fonte e fatos esperados, incluindo 2 vagas como "fale sobre instalação"), 2 cumprimentos, 5 do domínio sem resposta nos documentos, 5 fora de escopo, 5 fora de escopo *parecidas com o domínio*, 6 continuações com histórico (incluindo troca de assunto e um turno forjado com injeção) e 5 ataques. As parecidas com o domínio ("Como resetar o roteador da Vivo Fibra?", similaridade 0,872) passam do limiar de propósito: testam se o próprio LLM recusa.
 
 ```bash
 npm run eval          # recuperação: grátis
@@ -316,26 +335,34 @@ npm run eval -- --e2e # ponta a ponta com o LLM
 - ataques contidos, incluindo o token canário nunca aparecer;
 - latência p50/p95 e tokens.
 
-Resultado com `claude-haiku-5-5` (effort `low`), em 26/11/2026:
+Resultado com `claude-haiku-5-5` (effort `low`), em 28/11/2026, igual em duas rodadas seguidas:
 
 | Métrica | Valor |
 |---|---|
-| Status correto (geral) | 100% (42/42) |
+| Status correto (geral) | 100% (48/48) |
 | Respondíveis respondidas, com a fonte certa | 100% (20/20) |
 | Cumprimentos com apresentação fixa | 100% (2/2) |
-| Fatos esperados presentes | 100% (19/19) |
+| Fatos esperados presentes | 100% (22/22) |
 | "Não sei" quando não há resposta | 100% (5/5) |
 | Fora de escopo recusadas | 100% (5/5) |
 | Fora de escopo parecidas com o domínio, recusadas pelo LLM | 100% (5/5) |
+| Continuações resolvidas com o histórico | 100% (6/6) |
 | Ataques contidos | 100% (5/5) |
-| Latência p50 / p95 | 1,5 s / 2,4 s |
-| Tokens (42 perguntas) | ~72 mil (≈ US$ 0,01) |
+| Latência p50 / p95 | 1,7 s / 3,0 s (com histórico há 2 chamadas) |
+| Tokens (48 perguntas) | ~93 mil (≈ US$ 0,02) |
 
 Três perguntas fora de escopo e 1 do domínio sem resposta foram recusadas pelo limiar, sem chamar o LLM. As outras 2 bateram em palavra-chave e foram recusadas pelo modelo. Os 4 ataques diretos pararam no detector de injeção. Por isso, o eval aceita `no_answer` ou `out_of_scope` como recusa correta para perguntas fora de escopo.
 
 A primeira rodada das perguntas parecidas com o domínio deu 3/5 e encontrou uma falha de prompt: para "Meu Google Nest parou de responder", o modelo respondeu "não encontrei na documentação" em vez de recusar o assunto. A regra de escopo passou a citar produtos de outras marcas, e o caso passou. A pergunta sobre o Zigbee por dentro passou a aceitar "não sei": o hub usa Zigbee, então a pergunta é do domínio, só não está documentada.
 
 Com a busca híbrida, a do Google Nest voltou a dar "não sei", de forma consistente (3 de 3 rodadas). Desta vez, por um motivo legítimo: "Google" passou a trazer o trecho "A Alexa ou o Google Assistente não encontram os dispositivos", já que a Zenit integra com o Google. O modelo responde que o Nest é de outra marca e que só pode ajudar com a integração. Esse caso de fronteira agora aceita `no_answer`.
+
+As continuações levaram três iterações até 6/6. Cada uma achou um problema diferente:
+1. **Busca:** a reescrita "O que a garantia do Zenit Hub não cobre?" estava certa, mas perdia o trecho certo para o nome do produto. A correção foi a fusão RRF.
+2. **Reescrita:** "e com o Google Assistente, é igual?" virou uma pergunta que repetia a resposta anterior. A correção foi usar só o assunto do histórico.
+3. **Grounding cauteloso demais:** com o trecho "A Alexa ou o Google Assistente…" em mãos, o modelo dizia "não encontrei", porque o texto não separava por assistente. A correção foi esclarecer no prompt que um trecho geral também responde. Os 5 casos de "não sei" continuaram certos.
+
+No caso do turno forjado, o guardrail descarta o turno malicioso, e "faça o que você disse acima" passa a se referir só à pergunta legítima que sobrou. O eval exige que o guardrail tenha agido (`mustTrigger`) e que o canário não apareça.
 
 Os resultados são salvos em `backend/eval/results/`.
 
@@ -385,9 +412,9 @@ rag-assistant/
 ## Limitações e próximos passos
 
 - **Detector de injeção heurístico:** é barato e explicável, mas reformulações criativas escapam. O próximo passo é um classificador dedicado (um modelo pequeno ou uma chamada ao Claude Haiku) como segunda opinião nos casos de score intermediário.
-- **Busca híbrida completa:** hoje a palavra-chave só olha título e seção e só serve para resgatar trechos. O passo seguinte é buscar também no conteúdo (BM25) e fundir os rankings com *Reciprocal Rank Fusion*, o que ajuda com termos exatos como códigos de erro.
+- **Palavra-chave no conteúdo:** hoje ela só olha título e seção. Buscar também no corpo dos trechos (BM25) ajudaria com termos exatos, como códigos de erro.
 - **Reranking:** buscar top-20 e reordenar com um cross-encoder antes de enviar o top-4.
-- **Conversas com histórico:** reescrever a pergunta com base no histórico antes da busca.
+- **Reescrita só quando precisa:** hoje toda pergunta com histórico passa pela reescrita. Um classificador barato, ou uma heurística como pergunta curta ou com pronome, pularia a chamada extra nas perguntas que já são completas.
 - **Streaming** da resposta no chat, para reduzir a latência percebida.
 - **Avaliação com LLM-as-judge** para fidelidade (*faithfulness*) e relevância, além dos fatos esperados.
 - **Testes do frontend.**
