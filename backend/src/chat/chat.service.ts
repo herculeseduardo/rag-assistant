@@ -5,7 +5,7 @@ import { GuardrailsService } from '../guardrails/guardrails.service';
 import { RetrieverService } from '../retrieval/retriever.service';
 import { SearchResult } from '../retrieval/vector-store.service';
 import { ChatResult, ChatTurn, Citation, GuardrailEvent } from './chat.types';
-import { isHelpRequest } from './help-intent';
+import { isHelpRequest, isWhyQuestion } from './help-intent';
 import { MESSAGES } from './messages';
 import { ANSWER_JSON_SCHEMA, SYSTEM_PROMPT, buildUserMessage } from './prompts';
 import { QueryRewriter } from './query-rewriter';
@@ -92,12 +92,15 @@ export class ChatService {
     if (history.turns.length) {
       const rewrite = await this.rewriter.rewrite(question, history.turns);
       rewriteUsage = rewrite.usage;
-      // "por quê?" depois de um "não encontrei": é sobre a assistente, não
-      // sobre o produto. Buscar na documentação só daria outro "não sei".
+      // "por quê?" depois de um "não encontrei", ou "o que mais?" sobre a
+      // assistente: não é sobre o produto, e buscar na documentação só daria
+      // outro "não sei". Resposta fixa: o motivo, ou a lista de assuntos.
       if (rewrite.aboutAssistant) {
         return finish({
           status: 'help',
-          answer: MESSAGES.aboutAssistant,
+          answer: isWhyQuestion(question)
+            ? MESSAGES.whyDocsOnly
+            : MESSAGES.otherTopics,
           citations: [],
         });
       }

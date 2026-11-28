@@ -19,6 +19,11 @@ const HELP_PATTERNS: RegExp[] = [
   /^(quais|que) (assuntos|temas|duvidas|topicos) (voce |vc )?(atende|responde|conhece|sabe)$/,
 ];
 
+/** "por quê?", "mas pq?": pede um motivo, não mais assuntos. */
+export function isWhyQuestion(question: string): boolean {
+  return /\b(por ?que|porque|pq)\b/.test(normalize(question));
+}
+
 export function isHelpRequest(question: string): boolean {
   const text = normalize(question)
     .replace(/[^\p{L}\p{N} ]+/gu, ' ')

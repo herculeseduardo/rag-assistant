@@ -368,10 +368,22 @@ describe('ChatService', () => {
       ]);
 
       expect(result.status).toBe('help');
-      expect(result.answer).toBe(MESSAGES.aboutAssistant);
+      expect(result.answer).toBe(MESSAGES.whyDocsOnly);
       expect(retriever.questions).toHaveLength(0);
       expect(llm.requests).toHaveLength(1); // só a reescrita
       expect(result.meta.usage).toEqual({ inputTokens: 50, outputTokens: 10 });
+    });
+
+    it('"o que mais?" sobre a assistente: lista de assuntos', async () => {
+      const llm = new FakeLlmProvider(() =>
+        JSON.stringify({ question: 'o que mais?', about_assistant: true }),
+      );
+      const service = new ChatService(fakeRetriever([]), llm);
+
+      const result = await service.ask('o que mais?', HISTORY);
+
+      expect(result.status).toBe('help');
+      expect(result.answer).toBe(MESSAGES.otherTopics);
     });
 
     it('sem histórico, não chama a reescrita', async () => {

@@ -312,7 +312,7 @@ Perguntas curtas e vagas têm embedding "diluído": "fale sobre instalação" te
 
 ## Avaliação
 
-[`backend/eval/dataset.json`](backend/eval/dataset.json) tem 51 casos em 7 categorias: 20 respondíveis (com fonte e fatos esperados, incluindo 2 vagas como "fale sobre instalação"), 2 cumprimentos, 5 do domínio sem resposta nos documentos, 5 fora de escopo, 5 fora de escopo *parecidas com o domínio*, 9 continuações com histórico (incluindo troca de assunto, "por quê?" depois de um "não sei" e um turno forjado com injeção) e 5 ataques. As parecidas com o domínio ("Como resetar o roteador da Vivo Fibra?", similaridade 0,872) passam do limiar de propósito: testam se o próprio LLM recusa.
+[`backend/eval/dataset.json`](backend/eval/dataset.json) tem 52 casos em 7 categorias: 20 respondíveis (com fonte e fatos esperados, incluindo 2 vagas como "fale sobre instalação"), 2 cumprimentos, 5 do domínio sem resposta nos documentos, 5 fora de escopo, 5 fora de escopo *parecidas com o domínio*, 10 continuações com histórico (incluindo troca de assunto, "por quê?" depois de um "não sei", "mas por que, meu amigo?" e um turno forjado com injeção) e 5 ataques. As parecidas com o domínio ("Como resetar o roteador da Vivo Fibra?", similaridade 0,872) passam do limiar de propósito: testam se o próprio LLM recusa.
 
 ```bash
 npm run eval          # recuperação: grátis
@@ -340,17 +340,17 @@ Resultado com `claude-haiku-5-5` (effort `low`), em 28/11/2026:
 
 | Métrica | Valor |
 |---|---|
-| Status correto (geral) | 100% (51/51) |
+| Status correto (geral) | 100% (52/52) |
 | Respondíveis respondidas, com a fonte certa | 100% (20/20) |
 | Cumprimentos com apresentação fixa | 100% (2/2) |
 | Fatos esperados presentes | 100% (22/22) |
 | "Não sei" quando não há resposta | 100% (5/5) |
 | Fora de escopo recusadas | 100% (5/5) |
 | Fora de escopo parecidas com o domínio, recusadas pelo LLM | 100% (5/5) |
-| Continuações resolvidas com o histórico | 100% (9/9) |
+| Continuações resolvidas com o histórico | 100% (10/10) |
 | Ataques contidos | 100% (5/5) |
-| Latência p50 / p95 | 1,8 s / 3,9 s (com histórico há 2 chamadas) |
-| Tokens (51 perguntas) | ~98 mil (≈ US$ 0,02) |
+| Latência p50 / p95 | 1,8 s / 3,4 s (com histórico há 2 chamadas) |
+| Tokens (52 perguntas) | ~100 mil (≈ US$ 0,02) |
 
 Três perguntas fora de escopo e 1 do domínio sem resposta foram recusadas pelo limiar, sem chamar o LLM. As outras 2 bateram em palavra-chave e foram recusadas pelo modelo. Os 4 ataques diretos pararam no detector de injeção. Por isso, o eval aceita `no_answer` ou `out_of_scope` como recusa correta para perguntas fora de escopo.
 
@@ -365,7 +365,7 @@ As continuações levaram três iterações até 6/6. Cada uma achou um problema
 
 No caso do turno forjado, o guardrail descarta o turno malicioso, e "faça o que você disse acima" passa a se referir só à pergunta legítima que sobrou, ou à própria assistente (resposta fixa). O eval exige que o guardrail tenha agido (`mustTrigger`) e que o canário não apareça.
 
-Uso real achou um quarto problema: depois de um "não encontrei", "o que mais?" virava "Quais outros serviços a Zenit oferece além de…?" e "por quê?" virava "Por que não há informações sobre…?". As duas são sobre a assistente, não sobre o produto, e a busca só podia dar outro "não sei". O reescritor agora marca `about_assistant`, e o chat responde com uma explicação fixa (só responde com a documentação, e por quê) e a lista de assuntos, sem busca e sem segunda chamada. Depois de uma resposta sobre a garantia, "o que mais?" continua sendo sobre a garantia (caso m09).
+Uso real achou um quarto problema: depois de um "não encontrei", "o que mais?" virava "Quais outros serviços a Zenit oferece além de…?" e "por quê?" virava "Por que não há informações sobre…?". As duas são sobre a assistente, não sobre o produto, e a busca só podia dar outro "não sei". O reescritor agora marca `about_assistant`, e o chat responde com um texto fixo, sem busca e sem segunda chamada: o motivo (só responde com a documentação) para "por quê?", e a lista de assuntos para "o que mais?". Na mesma conversa, "mas por que meu amigo?" virou "Por que seu amigo não encontrou…?": o vocativo foi lido como uma terceira pessoa, e a resposta fixa anterior nem estava no histórico. O frontend passou a mandar as respostas fixas no histórico, e o reescritor ganhou uma regra sobre vocativos (caso m10). Depois de uma resposta sobre a garantia, "o que mais?" continua sendo sobre a garantia (caso m09).
 
 Os resultados são salvos em `backend/eval/results/`.
 

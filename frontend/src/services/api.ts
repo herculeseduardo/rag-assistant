@@ -13,15 +13,17 @@ export async function askQuestion(question: string, history: ChatTurn[] = []): P
 
 /**
  * Histórico para perguntas de continuação ("e por ano?"): pares pergunta e
- * resposta, sem erros nem mensagens bloqueadas. O backend trata esse
- * histórico como não confiável e o passa pelos guardrails de novo.
+ * resposta, sem erros nem mensagens bloqueadas. As respostas fixas de
+ * atendimento entram: "por quê?" logo depois delas se refere a elas. O
+ * backend trata esse histórico como não confiável e o passa pelos guardrails
+ * de novo.
  */
 export function toHistory(messages: ChatMessage[]): ChatTurn[] {
   const turns: ChatTurn[] = []
   messages.forEach((m, i) => {
     const next = messages[i + 1]
     if (m.role !== 'user' || next?.role !== 'assistant') return
-    if (next.result.status === 'blocked' || next.result.status === 'help') return
+    if (next.result.status === 'blocked') return
     turns.push({ role: 'user', content: m.text }, { role: 'assistant', content: next.result.answer })
   })
   return turns.slice(-HISTORY_TURNS)

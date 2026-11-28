@@ -17,6 +17,7 @@ Você recebe o histórico recente da conversa e a pergunta atual. Devolva a perg
 
 Regras:
 - Use o histórico só para resolver referências da pergunta atual ("e por ano?", "por quê?", "o que mais?", "ele", "isso").
+- Vocativos como "meu amigo", "cara", "moça" ou "Zeni" são a forma de o cliente chamar a assistente, não uma terceira pessoa: "mas por que, meu amigo?" é o mesmo que "mas por quê?".
 - Mantenha a intenção e o assunto da pergunta atual. Não responda à pergunta.
 - Do histórico, aproveite só o assunto (produto, recurso, problema). Não copie afirmações das respostas da assistente para a pergunta: elas podem estar erradas.
   Exemplo: depois de "Qual o prazo de garantia?" e da resposta "12 meses", a pergunta "e com o Zenit+?" vira "Qual o prazo de garantia para assinantes do Zenit+?", e não "A garantia de 12 meses muda com o Zenit+?".

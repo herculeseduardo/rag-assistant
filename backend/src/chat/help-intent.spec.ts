@@ -1,4 +1,4 @@
-import { isHelpRequest } from './help-intent';
+import { isHelpRequest, isWhyQuestion } from './help-intent';
 
 describe('isHelpRequest', () => {
   it.each([
@@ -27,4 +27,16 @@ describe('isHelpRequest', () => {
   ])('não confunde com pergunta real: "%s"', (q) => {
     expect(isHelpRequest(q)).toBe(false);
   });
+});
+
+describe('isWhyQuestion', () => {
+  it.each(['por quê?', 'mas por que meu amigo?', 'Porque?', 'mas pq?'])(
+    'pede um motivo: "%s"',
+    (q) => expect(isWhyQuestion(q)).toBe(true),
+  );
+
+  it.each(['o que mais?', 'e aí, mais alguma coisa?', 'porquinho'])(
+    'não pede um motivo: "%s"',
+    (q) => expect(isWhyQuestion(q)).toBe(false),
+  );
 });
