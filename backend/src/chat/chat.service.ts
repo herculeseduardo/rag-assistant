@@ -18,6 +18,7 @@ import { QueryRewriter } from './query-rewriter';
  *   → cumprimento ou "o que você faz?"? apresentação fixa
  *   → com histórico: guardrails em cada turno, reescreve a pergunta como
  *     pergunta completa e passa a reescrita de novo pelos guardrails
+ *     ("por quê?" sobre a própria assistente: explicação fixa)
  *   → busca híbrida: vetorial top-k + palavra-chave em título/seção
  *   → [escopo] nada relevante? responde "não sei" sem chamar o LLM
  *   → prompt (system + trechos delimitados + pergunta)
@@ -91,6 +92,15 @@ export class ChatService {
     if (history.turns.length) {
       const rewrite = await this.rewriter.rewrite(question, history.turns);
       rewriteUsage = rewrite.usage;
+      // "por quê?" depois de um "não encontrei": é sobre a assistente, não
+      // sobre o produto. Buscar na documentação só daria outro "não sei".
+      if (rewrite.aboutAssistant) {
+        return finish({
+          status: 'help',
+          answer: MESSAGES.aboutAssistant,
+          citations: [],
+        });
+      }
       if (rewrite.rewritten) {
         // A saída do LLM também é entrada não confiável: o histórico pode ter
         // induzido uma reescrita maliciosa. Passa pelos mesmos guardrails.

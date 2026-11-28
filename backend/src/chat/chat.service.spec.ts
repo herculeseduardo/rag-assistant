@@ -352,6 +352,28 @@ describe('ChatService', () => {
       expect(sent).not.toContain('ana@gmail.com');
     });
 
+    it('"por quê?" sobre a própria assistente: explicação fixa, sem busca', async () => {
+      const llm = new FakeLlmProvider(() => ({
+        text: JSON.stringify({ question: 'por quê?', about_assistant: true }),
+        usage: { inputTokens: 50, outputTokens: 10 },
+      }));
+      const retriever = fakeRetriever([
+        { chunk: PRICE_CHUNK, similarity: 0.9 },
+      ]);
+      const service = new ChatService(retriever, llm);
+
+      const result = await service.ask('por quê?', [
+        { role: 'user', content: 'Quais outros serviços a Zenit tem?' },
+        { role: 'assistant', content: MESSAGES.noContext },
+      ]);
+
+      expect(result.status).toBe('help');
+      expect(result.answer).toBe(MESSAGES.aboutAssistant);
+      expect(retriever.questions).toHaveLength(0);
+      expect(llm.requests).toHaveLength(1); // só a reescrita
+      expect(result.meta.usage).toEqual({ inputTokens: 50, outputTokens: 10 });
+    });
+
     it('sem histórico, não chama a reescrita', async () => {
       const llm = llmFor('não deveria ser usada');
       const service = new ChatService(

@@ -15,7 +15,11 @@ describe('QueryRewriter', () => {
     const llm = new FakeLlmProvider();
     const result = await new QueryRewriter(llm).rewrite('e por ano?', []);
 
-    expect(result).toEqual({ question: 'e por ano?', rewritten: false });
+    expect(result).toEqual({
+      question: 'e por ano?',
+      rewritten: false,
+      aboutAssistant: false,
+    });
     expect(llm.requests).toHaveLength(0);
   });
 
@@ -36,6 +40,22 @@ describe('QueryRewriter', () => {
     expect(request.messages[0].content).toContain(
       '<pergunta_atual>e por ano?</pergunta_atual>',
     );
+  });
+
+  it('repassa quando a pergunta é sobre a própria assistente, sem reescrever', async () => {
+    const llm = new FakeLlmProvider(() =>
+      JSON.stringify({
+        question: 'Por que você não sabe sobre outros serviços?',
+        about_assistant: true,
+      }),
+    );
+    const result = await new QueryRewriter(llm).rewrite('por quê?', HISTORY);
+
+    expect(result).toMatchObject({
+      question: 'por quê?',
+      rewritten: false,
+      aboutAssistant: true,
+    });
   });
 
   it('marca como não reescrita quando o modelo devolve a mesma pergunta', async () => {

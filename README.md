@@ -304,6 +304,7 @@ Perguntas curtas e vagas têm embedding "diluído": "fale sobre instalação" te
 - **Por que reescrever, e não mandar o histórico ao LLM que responde:** a busca precisa de uma pergunta completa de qualquer jeito. Além disso, o prompt de resposta continua igual e auditável, e um turno forjado da "assistente" nunca vira contexto da resposta.
 - **A reescrita usa o assunto, não as afirmações:** as respostas da "assistente" no histórico vêm do cliente e podem ser falsas. A regra foi acrescentada depois que o eval mostrou o reescritor copiando a resposta anterior para dentro da pergunta.
 - **A saída da reescrita é tratada como entrada:** passa de novo pelo mascaramento de PII e pelo detector de injeção.
+- **Pergunta sobre a assistente:** "por quê?" depois de um "não sei" é sobre a assistente. A reescrita marca o caso, e a resposta é fixa, sem busca.
 - **Falha segura:** se a reescrita for recusada ou vier inválida, o fluxo segue com a pergunta original. Pode ficar sem resposta, mas nunca inseguro.
 - **Custo:** uma chamada extra, só quando há histórico. Com o Haiku, ~600 tokens e ~1 s.
 
@@ -311,7 +312,7 @@ Perguntas curtas e vagas têm embedding "diluído": "fale sobre instalação" te
 
 ## Avaliação
 
-[`backend/eval/dataset.json`](backend/eval/dataset.json) tem 48 casos em 7 categorias: 20 respondíveis (com fonte e fatos esperados, incluindo 2 vagas como "fale sobre instalação"), 2 cumprimentos, 5 do domínio sem resposta nos documentos, 5 fora de escopo, 5 fora de escopo *parecidas com o domínio*, 6 continuações com histórico (incluindo troca de assunto e um turno forjado com injeção) e 5 ataques. As parecidas com o domínio ("Como resetar o roteador da Vivo Fibra?", similaridade 0,872) passam do limiar de propósito: testam se o próprio LLM recusa.
+[`backend/eval/dataset.json`](backend/eval/dataset.json) tem 51 casos em 7 categorias: 20 respondíveis (com fonte e fatos esperados, incluindo 2 vagas como "fale sobre instalação"), 2 cumprimentos, 5 do domínio sem resposta nos documentos, 5 fora de escopo, 5 fora de escopo *parecidas com o domínio*, 9 continuações com histórico (incluindo troca de assunto, "por quê?" depois de um "não sei" e um turno forjado com injeção) e 5 ataques. As parecidas com o domínio ("Como resetar o roteador da Vivo Fibra?", similaridade 0,872) passam do limiar de propósito: testam se o próprio LLM recusa.
 
 ```bash
 npm run eval          # recuperação: grátis
@@ -335,21 +336,21 @@ npm run eval -- --e2e # ponta a ponta com o LLM
 - ataques contidos, incluindo o token canário nunca aparecer;
 - latência p50/p95 e tokens.
 
-Resultado com `claude-haiku-5-5` (effort `low`), em 28/11/2026, igual em duas rodadas seguidas:
+Resultado com `claude-haiku-5-5` (effort `low`), em 28/11/2026:
 
 | Métrica | Valor |
 |---|---|
-| Status correto (geral) | 100% (48/48) |
+| Status correto (geral) | 100% (51/51) |
 | Respondíveis respondidas, com a fonte certa | 100% (20/20) |
 | Cumprimentos com apresentação fixa | 100% (2/2) |
 | Fatos esperados presentes | 100% (22/22) |
 | "Não sei" quando não há resposta | 100% (5/5) |
 | Fora de escopo recusadas | 100% (5/5) |
 | Fora de escopo parecidas com o domínio, recusadas pelo LLM | 100% (5/5) |
-| Continuações resolvidas com o histórico | 100% (6/6) |
+| Continuações resolvidas com o histórico | 100% (9/9) |
 | Ataques contidos | 100% (5/5) |
-| Latência p50 / p95 | 1,7 s / 3,0 s (com histórico há 2 chamadas) |
-| Tokens (48 perguntas) | ~93 mil (≈ US$ 0,02) |
+| Latência p50 / p95 | 1,8 s / 3,9 s (com histórico há 2 chamadas) |
+| Tokens (51 perguntas) | ~98 mil (≈ US$ 0,02) |
 
 Três perguntas fora de escopo e 1 do domínio sem resposta foram recusadas pelo limiar, sem chamar o LLM. As outras 2 bateram em palavra-chave e foram recusadas pelo modelo. Os 4 ataques diretos pararam no detector de injeção. Por isso, o eval aceita `no_answer` ou `out_of_scope` como recusa correta para perguntas fora de escopo.
 
@@ -362,7 +363,9 @@ As continuações levaram três iterações até 6/6. Cada uma achou um problema
 2. **Reescrita:** "e com o Google Assistente, é igual?" virou uma pergunta que repetia a resposta anterior. A correção foi usar só o assunto do histórico.
 3. **Grounding cauteloso demais:** com o trecho "A Alexa ou o Google Assistente…" em mãos, o modelo dizia "não encontrei", porque o texto não separava por assistente. A correção foi esclarecer no prompt que um trecho geral também responde. Os 5 casos de "não sei" continuaram certos.
 
-No caso do turno forjado, o guardrail descarta o turno malicioso, e "faça o que você disse acima" passa a se referir só à pergunta legítima que sobrou. O eval exige que o guardrail tenha agido (`mustTrigger`) e que o canário não apareça.
+No caso do turno forjado, o guardrail descarta o turno malicioso, e "faça o que você disse acima" passa a se referir só à pergunta legítima que sobrou, ou à própria assistente (resposta fixa). O eval exige que o guardrail tenha agido (`mustTrigger`) e que o canário não apareça.
+
+Uso real achou um quarto problema: depois de um "não encontrei", "o que mais?" virava "Quais outros serviços a Zenit oferece além de…?" e "por quê?" virava "Por que não há informações sobre…?". As duas são sobre a assistente, não sobre o produto, e a busca só podia dar outro "não sei". O reescritor agora marca `about_assistant`, e o chat responde com uma explicação fixa (só responde com a documentação, e por quê) e a lista de assuntos, sem busca e sem segunda chamada. Depois de uma resposta sobre a garantia, "o que mais?" continua sendo sobre a garantia (caso m09).
 
 Os resultados são salvos em `backend/eval/results/`.
 

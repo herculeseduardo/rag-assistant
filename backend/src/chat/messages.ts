@@ -1,7 +1,15 @@
+const TOPICS = [
+  '- **Instalação**: requisitos, primeira configuração, cores do LED',
+  '- **Uso**: dispositivos, automações, compartilhamento',
+  '- **Planos e preços**: plano gratuito, Zenit+, formas de pagamento',
+  '- **Garantia e suporte**: prazos, trocas, canais de atendimento',
+  '- **Solução de problemas**: Wi-Fi, dispositivos offline, reset',
+].join('\n');
+
 /** Respostas fixas: não dependem do LLM, então não podem ser manipuladas. */
 export const MESSAGES = {
-  welcome:
-    'Olá! Sou a Zeni, assistente virtual da Zenit. Posso tirar dúvidas sobre o Zenit Hub e o Zenit App com base na documentação oficial:\n\n- **Instalação**: requisitos, primeira configuração, cores do LED\n- **Uso**: dispositivos, automações, compartilhamento\n- **Planos e preços**: plano gratuito, Zenit+, formas de pagamento\n- **Garantia e suporte**: prazos, trocas, canais de atendimento\n- **Solução de problemas**: Wi-Fi, dispositivos offline, reset\n\nPor exemplo: "Como instalar o hub?" ou "Quanto custa o Zenit+?"',
+  welcome: `Olá! Sou a Zeni, assistente virtual da Zenit. Posso tirar dúvidas sobre o Zenit Hub e o Zenit App com base na documentação oficial:\n\n${TOPICS}\n\nPor exemplo: "Como instalar o hub?" ou "Quanto custa o Zenit+?"`,
+  aboutAssistant: `Eu respondo só com base na documentação oficial da Zenit. Quando uma informação não está nela, prefiro dizer que não encontrei a arriscar um palpite: você poderia agir com base numa resposta errada.\n\nPosso ajudar com:\n\n${TOPICS}\n\nPara o que não estiver na documentação, fale com o suporte pelo chat do Zenit App.`,
   noContext:
     'Não encontrei essa informação na documentação do Zenit Hub. Posso ajudar com dúvidas sobre instalação, uso, planos, garantia e suporte dos produtos Zenit. Se preferir, fale com o suporte pelo chat do Zenit App.',
   outOfScope:
