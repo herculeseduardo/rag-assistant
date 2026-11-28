@@ -90,7 +90,9 @@ export class VectorStoreService {
    *
    * Termos presentes em mais de `maxDocFrequency` dos trechos ("zenit", "hub")
    * são ignorados: não distinguem um assunto do outro (mesma ideia do IDF).
-   * Os resultados vêm ordenados pela similaridade vetorial.
+   * "Não" também: o dicionário do Postgres não o trata como stopword, mas num
+   * título ele nega, não indica assunto ("As automações não estão disparando").
+   * Ordem: mais termos da pergunta casados primeiro; empate, maior similaridade.
    */
   async keywordSearch(
     question: string,
@@ -114,14 +116,25 @@ export class VectorStoreService {
            FROM unnest(tsvector_to_array(to_tsvector('portuguese', unaccent($1)))) AS q(lexeme)
            JOIN stats s ON s.word = q.lexeme
           WHERE s.ndoc <= $3::float8 * (SELECT count(*) FROM chunks)
+            AND q.lexeme <> ALL ($5::text[])
        )
        SELECT source, title, section, chunk_index, content,
               1 - (embedding <=> $2::vector) AS similarity
          FROM chunks
         WHERE tsvector_to_array(terms) && ARRAY(SELECT lexeme FROM query_terms)
-        ORDER BY embedding <=> $2::vector
+        ORDER BY cardinality(ARRAY(
+                   SELECT unnest(tsvector_to_array(terms))
+                   INTERSECT SELECT lexeme FROM query_terms
+                 )) DESC,
+                 embedding <=> $2::vector
         LIMIT $4`,
-      [question, toPgVector(queryEmbedding), maxDocFrequency, k],
+      [
+        question,
+        toPgVector(queryEmbedding),
+        maxDocFrequency,
+        k,
+        KEYWORD_STOP_LEXEMES,
+      ],
     );
     return rows.map(toSearchResult);
   }
@@ -130,6 +143,9 @@ export class VectorStoreService {
     return this.repo.count();
   }
 }
+
+/** Radicais (já sem acento) ignorados na busca por palavra-chave. */
+const KEYWORD_STOP_LEXEMES = ['nao'];
 
 type SearchRow = Pick<
   DocumentChunkEntity,

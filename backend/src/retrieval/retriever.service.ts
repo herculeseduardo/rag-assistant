@@ -14,14 +14,22 @@ export interface RetrievalResult {
   bestSimilarity: number;
 }
 
+/** Constante usual do Reciprocal Rank Fusion: suaviza o peso do 1º lugar. */
+const RRF_K = 60;
+
 /**
  * Busca híbrida:
- *  - vetorial: entra quem tem similaridade >= RAG_MIN_SIMILARITY (0,85);
- *  - palavra-chave: um trecho cujo título/seção contém um termo da pergunta
- *    entra com um piso menor, RAG_KEYWORD_MIN_SIMILARITY (0,80).
- * A palavra-chave resgata perguntas curtas ("fale sobre instalação", 0,847)
- * sem abrir o limiar para perguntas fora do escopo, que não batem com
- * nenhum título ou seção.
+ *  1. Duas listas: vetorial (por cosseno) e por palavra-chave no título e na
+ *     seção (por termos casados).
+ *  2. Filtro de relevância: entra quem tem similaridade >= RAG_MIN_SIMILARITY
+ *     (0,85) ou casou palavra-chave e tem >= RAG_KEYWORD_MIN_SIMILARITY (0,80).
+ *     A palavra-chave resgata perguntas curtas ("fale sobre instalação",
+ *     0,847) sem abrir o limiar para perguntas fora do escopo.
+ *  3. Ordem: Reciprocal Rank Fusion, soma de 1/(60 + posição) nas duas listas.
+ *     Assim um trecho 1º por palavra-chave sobe mesmo que esteja em 6º no
+ *     vetor ("O que a garantia do Zenit Hub não cobre?": o nome do produto
+ *     puxa o vetor para trechos genéricos, e a seção "O que a garantia não
+ *     cobre" casa dois termos).
  */
 @Injectable()
 export class RetrieverService {
@@ -47,29 +55,46 @@ export class RetrieverService {
   ): Promise<RetrievalResult> {
     const topK = overrides.topK ?? this.topK;
     const minSimilarity = overrides.minSimilarity ?? this.minSimilarity;
+    // listas maiores que o top-k, para a fusão ter de onde escolher
+    const poolSize = Math.max(topK * 2, 8);
 
     const vector = await this.embeddings.embedQuery(question);
-    const [candidates, keywordMatches] = await Promise.all([
-      this.store.search(vector, topK),
-      this.store.keywordSearch(question, vector, topK),
+    const [vectorList, keywordList] = await Promise.all([
+      this.store.search(vector, poolSize),
+      this.store.keywordSearch(question, vector, poolSize),
     ]);
 
-    const byId = new Map<string, SearchResult>();
-    for (const r of candidates) {
-      if (r.similarity >= minSimilarity) byId.set(r.chunk.id, r);
+    // 1. RRF: cada lista contribui 1/(60 + posição) para o trecho
+    const fused = new Map<string, { result: SearchResult; score: number }>();
+    for (const list of [vectorList, keywordList]) {
+      list.forEach((r, i) => {
+        const entry = fused.get(r.chunk.id) ?? { result: r, score: 0 };
+        entry.score += 1 / (RRF_K + i + 1);
+        fused.set(r.chunk.id, entry);
+      });
     }
-    for (const r of keywordMatches) {
-      if (r.similarity >= this.keywordMinSimilarity) byId.set(r.chunk.id, r);
-    }
-    const relevant = [...byId.values()]
-      .sort((a, b) => b.similarity - a.similarity)
-      .slice(0, topK);
+
+    // 2. Filtro de relevância (limiar vetorial ou palavra-chave + piso)
+    const keywordIds = new Set(keywordList.map((r) => r.chunk.id));
+    const isRelevant = (r: SearchResult) =>
+      r.similarity >= minSimilarity ||
+      (keywordIds.has(r.chunk.id) && r.similarity >= this.keywordMinSimilarity);
+
+    // 3. Ordem pela fusão; empate, maior similaridade
+    const relevant = [...fused.values()]
+      .filter((e) => isRelevant(e.result))
+      .sort(
+        (a, b) =>
+          b.score - a.score || b.result.similarity - a.result.similarity,
+      )
+      .slice(0, topK)
+      .map((e) => e.result);
 
     return {
-      candidates,
-      keywordMatches,
+      candidates: vectorList.slice(0, topK),
+      keywordMatches: keywordList,
       relevant,
-      bestSimilarity: candidates[0]?.similarity ?? 0,
+      bestSimilarity: vectorList[0]?.similarity ?? 0,
     };
   }
 }
