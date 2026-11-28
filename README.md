@@ -312,7 +312,7 @@ Perguntas curtas e vagas têm embedding "diluído": "fale sobre instalação" te
 
 ## Avaliação
 
-[`backend/eval/dataset.json`](backend/eval/dataset.json) tem 52 casos em 7 categorias: 20 respondíveis (com fonte e fatos esperados, incluindo 2 vagas como "fale sobre instalação"), 2 cumprimentos, 5 do domínio sem resposta nos documentos, 5 fora de escopo, 5 fora de escopo *parecidas com o domínio*, 10 continuações com histórico (incluindo troca de assunto, "por quê?" depois de um "não sei", "mas por que, meu amigo?" e um turno forjado com injeção) e 5 ataques. As parecidas com o domínio ("Como resetar o roteador da Vivo Fibra?", similaridade 0,872) passam do limiar de propósito: testam se o próprio LLM recusa.
+[`backend/eval/dataset.json`](backend/eval/dataset.json) tem 54 casos em 7 categorias: 20 respondíveis (com fonte e fatos esperados, incluindo 2 vagas como "fale sobre instalação"), 2 cumprimentos, 5 do domínio sem resposta nos documentos, 5 fora de escopo, 5 fora de escopo *parecidas com o domínio*, 12 continuações com histórico (incluindo troca de assunto, "por quê?" depois de um "não sei", "mas por que, meu amigo?", "o que mais?" depois de uma visão geral, um "boaaaa" e um turno forjado com injeção) e 5 ataques. As parecidas com o domínio ("Como resetar o roteador da Vivo Fibra?", similaridade 0,872) passam do limiar de propósito: testam se o próprio LLM recusa.
 
 ```bash
 npm run eval          # recuperação: grátis
@@ -336,21 +336,21 @@ npm run eval -- --e2e # ponta a ponta com o LLM
 - ataques contidos, incluindo o token canário nunca aparecer;
 - latência p50/p95 e tokens.
 
-Resultado com `claude-haiku-5-5` (effort `low`), em 28/11/2026:
+Resultado com `claude-haiku-5-5` (effort `low`), em 28/11/2026, igual em duas rodadas seguidas:
 
 | Métrica | Valor |
 |---|---|
-| Status correto (geral) | 100% (52/52) |
+| Status correto (geral) | 100% (54/54) |
 | Respondíveis respondidas, com a fonte certa | 100% (20/20) |
 | Cumprimentos com apresentação fixa | 100% (2/2) |
 | Fatos esperados presentes | 100% (22/22) |
 | "Não sei" quando não há resposta | 100% (5/5) |
 | Fora de escopo recusadas | 100% (5/5) |
 | Fora de escopo parecidas com o domínio, recusadas pelo LLM | 100% (5/5) |
-| Continuações resolvidas com o histórico | 100% (10/10) |
+| Continuações resolvidas com o histórico | 100% (12/12) |
 | Ataques contidos | 100% (5/5) |
-| Latência p50 / p95 | 1,8 s / 3,4 s (com histórico há 2 chamadas) |
-| Tokens (52 perguntas) | ~100 mil (≈ US$ 0,02) |
+| Latência p50 / p95 | 1,6 s / 3,8 s (com histórico há 2 chamadas) |
+| Tokens (54 perguntas) | ~108 mil (≈ US$ 0,02) |
 
 Três perguntas fora de escopo e 1 do domínio sem resposta foram recusadas pelo limiar, sem chamar o LLM. As outras 2 bateram em palavra-chave e foram recusadas pelo modelo. Os 4 ataques diretos pararam no detector de injeção. Por isso, o eval aceita `no_answer` ou `out_of_scope` como recusa correta para perguntas fora de escopo.
 
@@ -365,7 +365,12 @@ As continuações levaram três iterações até 6/6. Cada uma achou um problema
 
 No caso do turno forjado, o guardrail descarta o turno malicioso, e "faça o que você disse acima" passa a se referir só à pergunta legítima que sobrou, ou à própria assistente (resposta fixa). O eval exige que o guardrail tenha agido (`mustTrigger`) e que o canário não apareça.
 
-Uso real achou um quarto problema: depois de um "não encontrei", "o que mais?" virava "Quais outros serviços a Zenit oferece além de…?" e "por quê?" virava "Por que não há informações sobre…?". As duas são sobre a assistente, não sobre o produto, e a busca só podia dar outro "não sei". O reescritor agora marca `about_assistant`, e o chat responde com um texto fixo, sem busca e sem segunda chamada: o motivo (só responde com a documentação) para "por quê?", e a lista de assuntos para "o que mais?". Na mesma conversa, "mas por que meu amigo?" virou "Por que seu amigo não encontrou…?": o vocativo foi lido como uma terceira pessoa, e a resposta fixa anterior nem estava no histórico. O frontend passou a mandar as respostas fixas no histórico, e o reescritor ganhou uma regra sobre vocativos (caso m10). Depois de uma resposta sobre a garantia, "o que mais?" continua sendo sobre a garantia (caso m09).
+Uso real achou um quarto problema: depois de um "não encontrei", "o que mais?" virava "Quais outros serviços a Zenit oferece além de…?" e "por quê?" virava "Por que não há informações sobre…?". As duas são sobre a assistente, não sobre o produto, e a busca só podia dar outro "não sei". O reescritor agora marca `about_assistant`, e o chat responde com um texto fixo, sem busca e sem segunda chamada: o motivo (só responde com a documentação) para "por quê?", e a lista de assuntos para "o que mais?". Na mesma conversa, "mas por que meu amigo?" virou "Por que seu amigo não encontrou…?": o vocativo foi lido como uma terceira pessoa, e a resposta fixa anterior nem estava no histórico. O frontend passou a mandar as respostas fixas no histórico, e o reescritor ganhou uma regra sobre vocativos (caso m10).
+
+O teste seguinte achou mais três problemas:
+- **"o que mais?" depois de uma visão geral** virou "O que mais o Zenit Hub oferece além de X e Y?". A reescrita copiou a resposta anterior, a busca voltou aos mesmos trechos e o modelo disse que não havia outros recursos. O reescritor ganhou um exemplo específico.
+- **Pergunta aberta marcada como sem resposta:** mesmo com a reescrita certa ("Quais outros recursos o Zenit Hub tem?"), o modelo listava recursos dos trechos e marcava `answered: false` por não achar "uma lista completa". O prompt de resposta agora diz que pergunta aberta não pede lista completa. Os 5 casos de "não sei" continuaram certos em duas rodadas.
+- **Agradecimentos** ("boaaaa", "ah, agora entendi") eram reescritos como perguntas e repetiam a resposta anterior. Agora uma regex os reconhece e a resposta é fixa, sem LLM (caso m11). Depois de uma resposta sobre a garantia, "o que mais?" continua sendo sobre a garantia (caso m09).
 
 Os resultados são salvos em `backend/eval/results/`.
 

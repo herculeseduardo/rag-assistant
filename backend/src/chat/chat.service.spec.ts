@@ -386,6 +386,21 @@ describe('ChatService', () => {
       expect(result.answer).toBe(MESSAGES.otherTopics);
     });
 
+    it('agradecimento: resposta fixa, sem reescrita nem busca', async () => {
+      const llm = llmFor('Quais as formas de estender a garantia?');
+      const retriever = fakeRetriever([
+        { chunk: PRICE_CHUNK, similarity: 0.9 },
+      ]);
+      const service = new ChatService(retriever, llm);
+
+      const result = await service.ask('boaaaa', HISTORY);
+
+      expect(result.status).toBe('help');
+      expect(result.answer).toBe(MESSAGES.acknowledgment);
+      expect(llm.requests).toHaveLength(0);
+      expect(retriever.questions).toHaveLength(0);
+    });
+
     it('sem histórico, não chama a reescrita', async () => {
       const llm = llmFor('não deveria ser usada');
       const service = new ChatService(

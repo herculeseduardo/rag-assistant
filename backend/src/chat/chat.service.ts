@@ -5,7 +5,7 @@ import { GuardrailsService } from '../guardrails/guardrails.service';
 import { RetrieverService } from '../retrieval/retriever.service';
 import { SearchResult } from '../retrieval/vector-store.service';
 import { ChatResult, ChatTurn, Citation, GuardrailEvent } from './chat.types';
-import { isHelpRequest, isWhyQuestion } from './help-intent';
+import { isAcknowledgment, isHelpRequest, isWhyQuestion } from './help-intent';
 import { MESSAGES } from './messages';
 import { ANSWER_JSON_SCHEMA, SYSTEM_PROMPT, buildUserMessage } from './prompts';
 import { QueryRewriter } from './query-rewriter';
@@ -15,7 +15,7 @@ import { QueryRewriter } from './query-rewriter';
  *
  *  pergunta
  *   → [entrada] mascara PII, bloqueia prompt injection
- *   → cumprimento ou "o que você faz?"? apresentação fixa
+ *   → cumprimento, "o que você faz?" ou "valeu"? resposta fixa
  *   → com histórico: guardrails em cada turno, reescreve a pergunta como
  *     pergunta completa e passa a reescrita de novo pelos guardrails
  *     ("por quê?" sobre a própria assistente: explicação fixa)
@@ -82,6 +82,14 @@ export class ChatService {
       return finish({
         status: 'help',
         answer: MESSAGES.welcome,
+        citations: [],
+      });
+    }
+
+    if (isAcknowledgment(question)) {
+      return finish({
+        status: 'help',
+        answer: MESSAGES.acknowledgment,
         citations: [],
       });
     }

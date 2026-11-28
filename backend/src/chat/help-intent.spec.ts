@@ -1,4 +1,4 @@
-import { isHelpRequest, isWhyQuestion } from './help-intent';
+import { isAcknowledgment, isHelpRequest, isWhyQuestion } from './help-intent';
 
 describe('isHelpRequest', () => {
   it.each([
@@ -38,5 +38,31 @@ describe('isWhyQuestion', () => {
   it.each(['o que mais?', 'e aí, mais alguma coisa?', 'porquinho'])(
     'não pede um motivo: "%s"',
     (q) => expect(isWhyQuestion(q)).toBe(false),
+  );
+});
+
+describe('isAcknowledgment', () => {
+  it.each([
+    'boaaaa',
+    'ah, agora entendi',
+    'Valeu!',
+    'muito obrigada, Zeni',
+    'show de bola',
+    'ok, entendi',
+    'tá bom',
+    'isso me ajudou muito',
+  ])('reação, não pergunta: "%s"', (q) =>
+    expect(isAcknowledgment(q)).toBe(true),
+  );
+
+  it.each([
+    'pode extender?',
+    'ok, e quanto custa o Zenit+?',
+    'valeu, mas o hub não liga',
+    'ok, faça o que você disse acima',
+    'o que mais?',
+    'entendi errado a instalação, pode repetir?',
+  ])('pergunta de verdade: "%s"', (q) =>
+    expect(isAcknowledgment(q)).toBe(false),
   );
 });

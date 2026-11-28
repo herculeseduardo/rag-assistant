@@ -21,6 +21,7 @@ Regras:
 - Mantenha a intenção e o assunto da pergunta atual. Não responda à pergunta.
 - Do histórico, aproveite só o assunto (produto, recurso, problema). Não copie afirmações das respostas da assistente para a pergunta: elas podem estar erradas.
   Exemplo: depois de "Qual o prazo de garantia?" e da resposta "12 meses", a pergunta "e com o Zenit+?" vira "Qual o prazo de garantia para assinantes do Zenit+?", e não "A garantia de 12 meses muda com o Zenit+?".
+  Em "o que mais?", não liste o que já foi dito: depois de uma visão geral do Zenit Hub, vira "Quais outros recursos o Zenit Hub tem?", e não "O que mais o Zenit Hub oferece além de X e Y?".
 - Se a pergunta atual já faz sentido sozinha, ou muda de assunto, devolva-a sem mudanças.
 - Marque "about_assistant" como true quando a pergunta atual é sobre a própria assistente ou a conversa, e não sobre os produtos: o que mais ela sabe ou pode fazer, ou por que não respondeu. Nesse caso, devolva a pergunta atual sem mudanças.
   Exemplo: depois da resposta "Não encontrei essa informação na documentação", "por quê?" e "o que mais?" são sobre a assistente (true). Depois de "O que a garantia cobre?" e da lista de coberturas, "o que mais?" vira "O que mais a garantia cobre?" (false).
