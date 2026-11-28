@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ExamplePrompts } from './components/ExamplePrompts'
 import { MessageBubble } from './components/MessageBubble'
-import { askQuestion, errorMessage } from './services/api'
+import { askQuestion, errorMessage, toHistory } from './services/api'
 import type { ChatMessage } from './types'
 
 const MAX_LENGTH = 1000
@@ -24,9 +24,10 @@ export default function App() {
     if (q.length < 2 || loading) return
     setInput('')
     setLoading(true)
+    const history = toHistory(messages)
     setMessages((m) => [...m, { id: newId(), role: 'user', text: q }])
     try {
-      const result = await askQuestion(q)
+      const result = await askQuestion(q, history)
       setMessages((m) => [...m, { id: newId(), role: 'assistant', result }])
     } catch (error) {
       setMessages((m) => [...m, { id: newId(), role: 'error', text: errorMessage(error) }])
@@ -51,6 +52,16 @@ export default function App() {
               Assistente com RAG: responde só com base na documentação e cita as fontes
             </p>
           </div>
+          {messages.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setMessages([])}
+              disabled={loading}
+              className="ml-auto rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-600 hover:border-indigo-300 hover:text-indigo-700 disabled:opacity-50"
+            >
+              Nova conversa
+            </button>
+          )}
         </div>
       </header>
 
@@ -58,8 +69,8 @@ export default function App() {
         {messages.length === 0 ? (
           <div className="space-y-6">
             <p className="text-slate-600">
-              Olá! Sou a Zeni. Pergunte sobre instalação, uso, planos, garantia ou suporte do Zenit Hub.
-              Produto e empresa são fictícios: este é um projeto de demonstração.
+              Olá! Sou a Zeni. Pergunte sobre instalação, uso, planos, garantia ou suporte do Zenit Hub. Produto e
+              empresa são fictícios: este é um projeto de demonstração.
             </p>
             <ExamplePrompts onPick={(q) => void send(q)} disabled={loading} />
           </div>

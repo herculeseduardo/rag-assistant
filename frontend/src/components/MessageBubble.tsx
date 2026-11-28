@@ -3,8 +3,14 @@ import { Citations } from './Citations'
 import { GuardrailBadges } from './GuardrailBadges'
 
 const STATUS: Record<ChatStatus, { label: string; className: string }> = {
-  answered: { label: 'Respondido com base na documentação', className: 'text-emerald-700' },
-  no_answer: { label: 'Sem resposta na documentação', className: 'text-amber-700' },
+  answered: {
+    label: 'Respondido com base na documentação',
+    className: 'text-emerald-700',
+  },
+  no_answer: {
+    label: 'Sem resposta na documentação',
+    className: 'text-amber-700',
+  },
   out_of_scope: { label: 'Fora do escopo', className: 'text-violet-700' },
   blocked: { label: 'Bloqueado por segurança', className: 'text-rose-700' },
   help: { label: 'Atendimento', className: 'text-sky-700' },
@@ -13,9 +19,9 @@ const STATUS: Record<ChatStatus, { label: string; className: string }> = {
 /** Markdown mínimo: listas e negrito, sem HTML arbitrário (evita XSS). */
 function renderText(text: string) {
   return text.split('\n').map((line, i) => {
-    const parts = line.split(/(\*\*[^*]+\*\*)/g).map((p, j) =>
-      p.startsWith('**') && p.endsWith('**') ? <strong key={j}>{p.slice(2, -2)}</strong> : p,
-    )
+    const parts = line
+      .split(/(\*\*[^*]+\*\*)/g)
+      .map((p, j) => (p.startsWith('**') && p.endsWith('**') ? <strong key={j}>{p.slice(2, -2)}</strong> : p))
     return (
       <p key={i} className={line.trim() === '' ? 'h-2' : undefined}>
         {parts}
@@ -48,9 +54,10 @@ export function MessageBubble({ message }: { message: ChatMessage }) {
   return (
     <div className="flex justify-start">
       <div className="max-w-[85%] rounded-2xl rounded-bl-sm bg-slate-100 px-4 py-3 text-slate-900">
-        <p className={`mb-1 text-xs font-semibold uppercase tracking-wide ${status.className}`}>
-          {status.label}
-        </p>
+        <p className={`mb-1 text-xs font-semibold uppercase tracking-wide ${status.className}`}>{status.label}</p>
+        {result.meta.rewrittenQuestion && (
+          <p className="mb-1.5 text-xs italic text-slate-500">Entendi como: “{result.meta.rewrittenQuestion}”</p>
+        )}
         <div className="space-y-1 leading-relaxed">{renderText(result.answer)}</div>
         <Citations citations={result.citations} />
         <GuardrailBadges events={result.guardrails} />

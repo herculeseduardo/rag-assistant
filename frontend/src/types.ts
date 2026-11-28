@@ -26,7 +26,13 @@ export interface ChatResult {
     model?: string
     usage?: { inputTokens: number; outputTokens: number }
     retrieved: { id: string; similarity: number }[]
+    rewrittenQuestion?: string
   }
+}
+
+export interface ChatTurn {
+  role: 'user' | 'assistant'
+  content: string
 }
 
 export type ChatMessage =

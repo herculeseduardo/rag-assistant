@@ -1,11 +1,30 @@
 import axios from 'axios'
-import type { ChatResult } from '../types'
+import type { ChatMessage, ChatResult, ChatTurn } from '../types'
 
 const api = axios.create({ baseURL: '/api', timeout: 90_000 })
 
-export async function askQuestion(question: string): Promise<ChatResult> {
-  const { data } = await api.post<ChatResult>('/chat', { question })
+/** Quantos turnos anteriores vão junto (o backend usa no máximo 6). */
+const HISTORY_TURNS = 6
+
+export async function askQuestion(question: string, history: ChatTurn[] = []): Promise<ChatResult> {
+  const { data } = await api.post<ChatResult>('/chat', history.length ? { question, history } : { question })
   return data
+}
+
+/**
+ * Histórico para perguntas de continuação ("e por ano?"): pares pergunta e
+ * resposta, sem erros nem mensagens bloqueadas. O backend trata esse
+ * histórico como não confiável e o passa pelos guardrails de novo.
+ */
+export function toHistory(messages: ChatMessage[]): ChatTurn[] {
+  const turns: ChatTurn[] = []
+  messages.forEach((m, i) => {
+    const next = messages[i + 1]
+    if (m.role !== 'user' || next?.role !== 'assistant') return
+    if (next.result.status === 'blocked' || next.result.status === 'help') return
+    turns.push({ role: 'user', content: m.text }, { role: 'assistant', content: next.result.answer })
+  })
+  return turns.slice(-HISTORY_TURNS)
 }
 
 /** Converte falhas HTTP em mensagens para o usuário. */
