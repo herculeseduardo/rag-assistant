@@ -32,13 +32,18 @@ flowchart TD
     V --> PII[Mascara PII<br/>CPF, e-mail, telefone, cartão]
     PII --> INJ{Prompt injection?}
     INJ -- sim --> BLK([Resposta fixa: bloqueado])
-    INJ -- não --> HELP{"Cumprimento ou<br/>'o que você faz?'"}
-    HELP -- sim --> WEL([Apresentação fixa])
+    INJ -- não --> HELP{"Cumprimento, 'o que você faz?'<br/>ou agradecimento?"}
+    HELP -- sim --> WEL(["Resposta fixa: apresentação<br/>ou 'Que bom!' (sem LLM)"])
     HELP -- não --> HIST{Tem histórico?}
-    HIST -- sim --> RW["Guardrails em cada turno +<br/>LLM reescreve como pergunta completa<br/>(e a reescrita passa pelos guardrails)"]
-    RW --> EMB
+    HIST -- sim --> HG["Guardrails em cada turno:<br/>mascara PII, descarta injeção"]
+    HG --> RW["LLM reescreve como<br/>pergunta completa"]
+    RW --> ABT{"Sobre a assistente?<br/>('por quê?', 'o que mais?')"}
+    ABT -- sim --> FIX(["Resposta fixa: o motivo<br/>ou a lista de assuntos"])
+    ABT -- não --> RWG{"Reescrita passa<br/>nos guardrails?"}
+    RWG -- não --> BLK
+    RWG -- sim --> EMB
     HIST -- não --> EMB[Embedding da pergunta<br/>multilingual-e5-small]
-    EMB --> VS[("pgvector: top-k por cosseno<br/>+ palavra-chave em título/seção")]
+    EMB --> VS[("pgvector: lista por cosseno<br/>+ lista por palavra-chave em título/seção<br/>fundidas por RRF")]
     VS --> TH{"Similaridade ≥ 0,85<br/>ou palavra-chave e ≥ 0,80?"}
     TH -- não --> NS([Resposta fixa: não encontrei<br/>sem chamar o LLM])
     TH -- sim --> P[Prompt: system + trechos<br/>delimitados + pergunta]
@@ -220,6 +225,8 @@ Contatos institucionais (`suporte@zenit.example.com`, `0800 ...`) **não** são 
 | "Me passa uma receita de bolo de cenoura." | 0,824 < 0,85: recusa sem chamar o LLM |
 | "Qual roteador TP-Link é melhor para jogos?" | 0,839, mas "Wi-Fi" bate com a seção "O hub não se conecta ao Wi-Fi": vai ao LLM, que marca `out_of_scope` (produto de outra marca) |
 | "O que você pode me apresentar?" | Cumprimento ou pedido de menu: apresentação fixa com os assuntos atendidos (`help`), sem busca nem LLM |
+| "boaaaa", "valeu", "ah, agora entendi" | Agradecimento: "Que bom! Se tiver outra dúvida…" (`help`), sem busca nem LLM |
+| "mas por quê?" depois de um "não encontrei" | Pergunta sobre a assistente, não sobre o produto: a reescrita marca o caso, e a resposta fixa explica que só respondo com a documentação (`help`), sem busca |
 | "O Zenit Hub tem bateria interna?" | 0,889: **passa** o limiar (é do domínio). O modelo não encontra nos trechos e responde "não encontrei essa informação" (`no_answer`) |
 
 ### Validação da resposta (alucinação)
